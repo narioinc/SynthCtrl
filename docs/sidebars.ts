@@ -6,7 +6,7 @@ const sidebars: SidebarsConfig = {
       type: 'category',
       label: 'Getting Started',
       collapsed: false,
-      items: ['intro', 'hardware', 'flashing'],
+      items: ['intro', 'hardware', 'flashing', 'enclosure'],
     },
     {
       type: 'category',
