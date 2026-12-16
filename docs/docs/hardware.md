@@ -13,7 +13,7 @@ SynthCtrl targets the **[Waveshare ESP32-P4-WIFI6-DEV-KIT](https://docs.waveshar
 | Subsystem | Hardware | Role |
 |---|---|---|
 | **Main Sequencer MCU** | ESP32-P4 (`ESP32-P4NRW32X`, 16 MB Flash, 32 MB PSRAM) | Real-time 480 PPQN 8-track sequencer + USB Host MIDI |
-| **Radio & UI MCU** | ESP32-C6 (`ESP32-C6-MINI-1`, 4 MB Flash) | Wi-Fi 6 SoftAP/STA, Embedded JS Web UI, BLE-MIDI, OTA |
+| **Radio & UI MCU** | ESP32-C6 (`ESP32-C6FH8`, 8 MB Flash) | Wi-Fi 6 SoftAP/STA, Embedded JS Web UI, BLE-MIDI, OTA |
 | **Synth Connection** | ESP32-P4 USB 2.0 OTG Port | USB Host MIDI (M-VAVE FM-1, USB hubs, controllers) |
 | **USB Flashing #1 (P4)** | Onboard Type-C UART (CH343P) | Flashing & serial monitor for ESP32-P4 + 5V board power |
 | **USB Flashing #2 (C6)** | Dedicated ESP32-C6 UART Pads (`U0TXD`/`U0RXD`) | Independent flashing & serial monitor for ESP32-C6 |
@@ -39,7 +39,7 @@ The Waveshare board hardwires the ESP32-P4 and ESP32-C6 over a 4-bit SDIO bus, s
 - `ota_0` (4 MB) & `ota_1` (4 MB) — Dual OTA slots with rollback protection
 - `storage` (7.5 MB LittleFS) — Projects, patterns, songs, and the 8 MIDI preset slots
 
-### ESP32-C6 (4 MB Flash)
-- `nvs` (24 KB) + `otadata` (8 KB)
-- `ota_0` (1.4 MB) & `ota_1` (1.4 MB) — Dual OTA slots with rollback protection
-- `webui` (640 KB LittleFS) — Pre-gzipped JavaScript SPA (< 250 KB target)
+### ESP32-C6 (8 MB Flash — `ESP32-C6FH8`)
+- `nvs` (64 KB) + `otadata` (8 KB)
+- `ota_0` (2.5 MB) & `ota_1` (2.5 MB) — Dual OTA slots with rollback protection
+- `webui` (2.875 MB LittleFS) — Embedded JavaScript SPA, presets, and recovery assets

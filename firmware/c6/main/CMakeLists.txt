@@ -1,10 +1,12 @@
 idf_component_register(
     SRCS
         "main.c"
+        "link_sdio_slave.c"
     INCLUDE_DIRS
         "."
     REQUIRES
         common
+        esp_driver_sdio
         esp_wifi
         esp_event
         esp_netif

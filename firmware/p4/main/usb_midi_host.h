@@ -7,10 +7,13 @@
 extern "C" {
 #endif
 
-/** Initialize ESP32-P4 USB Host MIDI stack on Core 0 and start draining tx_ring. */
-void sc_usb_midi_host_init(sc_midi_ring_t *tx_ring);
+/**
+ * Initialize ESP32-P4 USB Host MIDI class-compliant driver on Core 0.
+ * Drains tx_ring -> USB Bulk OUT and pushes USB Bulk IN -> rx_ring.
+ */
+void sc_usb_midi_host_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring);
 
-/** Returns true when a class-compliant USB MIDI device (e.g. M-VAVE FM-1) is enumerated. */
+/** Returns true when a class-compliant USB MIDI synth (e.g., M-VAVE FM-1) is active. */
 bool sc_usb_midi_host_is_connected(void);
 
 #ifdef __cplusplus

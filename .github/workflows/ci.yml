@@ -17,6 +17,7 @@ jobs:
           gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/common/include \
             firmware/common/src/sc_protocol.c \
             firmware/common/src/sc_presets_default.c \
+            firmware/common/src/sc_sequencer.c \
             firmware/common/tests/test_common.c \
             -o /tmp/test_common
           /tmp/test_common

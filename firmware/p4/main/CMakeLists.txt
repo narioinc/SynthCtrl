@@ -3,12 +3,19 @@ idf_component_register(
         "main.c"
         "seq_engine.c"
         "usb_midi_host.c"
+        "project_store.c"
+        "link_sdio_host.c"
     INCLUDE_DIRS
         "."
     REQUIRES
         common
         esp_driver_gptimer
+        esp_driver_gpio
+        esp_driver_sdmmc
+        sdmmc
+        espressif__esp_serial_slave_link
         esp_timer
+        nvs_flash
         app_update
         espressif__usb
 )
