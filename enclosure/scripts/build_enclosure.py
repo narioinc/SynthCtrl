@@ -274,11 +274,22 @@ def main():
     asm = Part.makeCompound([bottom, top])
     asm.exportStep(os.path.join(OUT_DIR, "synthctrl_enclosure_assembly.step"))
 
+    # Save native FreeCAD project file (.FCStd) with named objects for direct GUI editing
+    fcstd_path = os.path.join(OUT_DIR, "SynthCtrl_Enclosure.FCStd")
+    doc = FreeCAD.newDocument("SynthCtrl_Enclosure")
+    obj_bottom = doc.addObject("Part::Feature", "Bottom_Shell")
+    obj_bottom.Shape = bottom
+    obj_top = doc.addObject("Part::Feature", "Top_Lid")
+    obj_top.Shape = top
+    doc.recompute()
+    doc.saveAs(fcstd_path)
+    FreeCAD.closeDocument(doc.Name)
+
     print("Bottom BB:", bottom.BoundBox)
     print("Top    BB:", top.BoundBox)
     print("Bottom valid:", bottom.isValid(), "Volume cm3:", round(bottom.Volume / 1000.0, 2))
     print("Top    valid:", top.isValid(), "Volume cm3:", round(top.Volume / 1000.0, 2))
-    print("Exported STL & STEP files to:", OUT_DIR)
+    print("Exported STL, STEP & FCStd files to:", OUT_DIR)
 
 
 main()

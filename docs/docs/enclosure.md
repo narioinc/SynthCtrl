@@ -33,6 +33,7 @@ By placing the **Waveshare ESP32-P4-WIFI6-DEV-KIT** and the **Wemos 18650 Batter
 | `synthctrl_bottom.stl` / `.step` | Bottom shell (print flat on base — **no supports**) | `51.4 cm³` (~64 g PLA) |
 | `synthctrl_top.stl` / `.step` | Top lid (print inverted flat on roof — **no supports**) | `30.7 cm³` (~38 g PLA) |
 | `synthctrl_enclosure_assembly.step` | Combined CAD assembly for inspection/remixing | — |
+| `SynthCtrl_Enclosure.FCStd` | Native FreeCAD project file (`Bottom_Shell` + `Top_Lid`) | — |
 
 Regenerate or tweak any parameter in `enclosure/scripts/build_enclosure.py`:
 ```bash
