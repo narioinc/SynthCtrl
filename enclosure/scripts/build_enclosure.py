@@ -77,9 +77,10 @@ WEMOS_X0 = WALL + 2.0
 WEMOS_Y0 = WALL + 63.0
 WEMOS_Z0 = FLOOR + 1.0
 
-# SPDT Slide Switch placement on Right Wall (+X) beside the Rear Battery Bay
-#   Switch body (19.5 x 4.3 x 13.6 mm) mounted vertically inside right wall at Y = WEMOS_Y0 + 17.0
-SW_Y_CENTER = WEMOS_Y0 + 17.0
+# SPDT Slide Switch placement on Left Wall (-X) in the 23 mm wide-open pocket left of ESP32-P4
+#   Switch body (19.5 mm along Y, 4.3 mm along Z, 13.6 mm along X incl. pins & actuator)
+#   Gives >14 mm clearance to P4 PCB (X=25.7) and routes directly through the divider wire notch!
+SW_Y_CENTER = WALL + 38.0
 SW_Z_CENTER = FLOOR + 11.5
 
 
@@ -156,11 +157,9 @@ def build_bottom_shell():
         rail = Part.makeBox(96.0, 2.4, 1.2, Vector(WEMOS_X0 + 4.0, ry, FLOOR))
         shell = shell.fuse(rail)
 
-    # 7. SPDT Slide Switch Internal Retaining Cradle on Right Wall (+X)
-    #    Switch body: 19.5 mm long (along Y), 4.3 mm thick (along X), 13.6 mm tall (along Z)
-    sw_cradle_w = 5.2
+    # 7. SPDT Slide Switch Internal Retaining Cradle on Left Wall (-X)
     sw_cradle_y = SW_Y_CENTER - 10.5
-    sw_backstop = Part.makeBox(2.0, 21.0, 12.0, Vector(OUTER_X - WALL - sw_cradle_w - 1.5, sw_cradle_y, FLOOR))
+    sw_backstop = Part.makeBox(2.0, 21.0, 12.0, Vector(WALL + 9.5, sw_cradle_y, FLOOR))
     shell = shell.fuse(sw_backstop)
 
     # --- CUTOUTS ---
@@ -172,7 +171,7 @@ def build_bottom_shell():
     #    Audio / SD / Header access: X=[49.67, 57.57], Z=[-0.50, 5.25]
     shell = cut_box(shell, P4_X0 + 48.8, -1.0, P4_Z0 - 1.2, 9.8, WALL + 2.5, 7.6)
 
-    # B. Right Wall (+X, X = OUTER_X - WALL .. OUTER_X) — P4 Dual USB-A Host + RJ45 + SPDT Switch
+    # B. Right Wall (+X, X = OUTER_X - WALL .. OUTER_X) — P4 Dual USB-A Host + RJ45
     #    USB-A Host #1: Y=[1.55, 16.55], Z=[-2.99, 15.99]
     shell = cut_box(shell, OUTER_X - WALL - 1.5, P4_Y0 + 0.8, P4_Z0 - 3.4, WALL + 3.0, 16.6, 20.0)
     #    USB-A Host #2: Y=[19.55, 34.55], Z=[-2.99, 15.99]
@@ -180,24 +179,23 @@ def build_bottom_shell():
     #    RJ45 Ethernet: Y=[37.70, 53.90], Z=[-4.05, 13.15]
     shell = cut_box(shell, OUTER_X - WALL - 1.5, P4_Y0 + 37.0, P4_Z0 - 4.3, WALL + 3.0, 17.6, 18.2)
 
-    #    SPDT Slide Switch Actuator Slot on Right Wall (+X) beside Battery Bay
-    #    Actuator travel slot: 11.0 mm long along Y, 4.6 mm tall along Z
-    shell = cut_box(shell, OUTER_X - WALL - 1.5, SW_Y_CENTER - 5.5, SW_Z_CENTER - 2.3, WALL + 3.0, 11.0, 4.6)
-    #    2x M2 screw holes flanking the switch actuator slot (15.0 mm center-to-center)
-    for dy in (-7.5, 7.5):
-        sh = Part.makeCylinder(1.1, WALL + 4.0, Vector(OUTER_X - WALL - 1.5, SW_Y_CENTER + dy, SW_Z_CENTER), Vector(1, 0, 0))
-        shell = shell.cut(sh)
-
-    # C. Left Wall (-X, X = 0..WALL) — C6 UART flashing access + P4 BOOT/RST button access
+    # C. Left Wall (-X, X = 0..WALL) — BOOT/RST buttons + SPDT Power Slide Switch + Wemos 5V Out
     #    BOOT & RST tactile window
     shell = cut_box(shell, -1.0, P4_Y0 + 6.0, P4_Z0 - 1.0, WALL + 2.5, 12.5, 6.0)
+    #    SPDT Slide Switch Actuator Slot (11.0 mm along Y, 4.6 mm tall) + 2x M2 screw holes (15 mm pitch)
+    shell = cut_box(shell, -1.0, SW_Y_CENTER - 5.5, SW_Z_CENTER - 2.3, WALL + 3.0, 11.0, 4.6)
+    for dy in (-7.5, 7.5):
+        sh = Part.makeCylinder(1.1, WALL + 4.0, Vector(-1.0, SW_Y_CENTER + dy, SW_Z_CENTER), Vector(1, 0, 0))
+        shell = shell.cut(sh)
     #    Wemos 5V USB-A Out port access on left rear
     shell = cut_box(shell, -1.0, WEMOS_Y0 + 8.0, WEMOS_Z0 + 2.0, WALL + 2.5, 15.6, 8.2)
 
     # D. Rear Wall (+Y, Y = OUTER_Y - WALL .. OUTER_Y) — Wemos 18650 Micro-USB Charging Port + LED slot
-    shell = cut_box(shell, WEMOS_X0 + 84.0, OUTER_Y - WALL - 1.5, WEMOS_Z0 + 0.5, 11.5, WALL + 3.0, 6.5)
+    #    Under cyclic rotation (x,y,z)->(z,x,y), Wemos Micro-USB (Z_old=[85.36, 93.14], Y_old=[-2.60, 0.80])
+    #    lands at X = WEMOS_X0 + [91.1, 98.9], Z = WEMOS_Z0 + [0.4, 3.8]
+    shell = cut_box(shell, WEMOS_X0 + 89.2, OUTER_Y - WALL - 1.5, WEMOS_Z0 - 0.5, 11.5, WALL + 3.0, 6.2)
     #    Charge status LED window
-    led_hole = Part.makeCylinder(1.8, WALL + 3.0, Vector(WEMOS_X0 + 78.0, OUTER_Y - WALL - 1.5, WEMOS_Z0 + 4.0), Vector(0, 1, 0))
+    led_hole = Part.makeCylinder(1.8, WALL + 3.0, Vector(WEMOS_X0 + 83.0, OUTER_Y - WALL - 1.5, WEMOS_Z0 + 3.5), Vector(0, 1, 0))
     shell = shell.cut(led_hole)
 
     # E. Drill M3 Heat-Set Insert holes into the 4 screw bosses
@@ -274,15 +272,45 @@ def main():
     asm = Part.makeCompound([bottom, top])
     asm.exportStep(os.path.join(OUT_DIR, "synthctrl_enclosure_assembly.step"))
 
-    # Save native FreeCAD project file (.FCStd) with named objects for direct GUI editing
+    # Save native FreeCAD project file (.FCStd) with enclosure + placed input hardware models for fit & finish check
     fcstd_path = os.path.join(OUT_DIR, "SynthCtrl_Enclosure.FCStd")
     doc = FreeCAD.newDocument("SynthCtrl_Enclosure")
+
     obj_bottom = doc.addObject("Part::Feature", "Bottom_Shell")
     obj_bottom.Shape = bottom
+
     obj_top = doc.addObject("Part::Feature", "Top_Lid")
     obj_top.Shape = top
+
+    # 1. Waveshare ESP32-P4-WIFI6-DEV-KIT (exact STEP placed on standoffs)
+    p4_shape = Part.read(os.path.join(ROOT, "ESP32-P4-WIFI6-DEV-KIT_3d-20251112.stp"))
+    obj_p4 = doc.addObject("Part::Feature", "ESP32_P4_WIFI6_Board")
+    obj_p4.Shape = p4_shape
+    obj_p4.Placement = Placement(Vector(P4_X0, P4_Y0, P4_Z0), Rotation())
+
+    # 2. Wemos 18650 Battery Shield V3 (exact STEP rotated flat: native (x,y,z) -> (z,x,y))
+    wemos_shape = Part.read(os.path.join(ROOT, "Wemos Battery Shield V3.step"))
+    wemos_rot = Rotation(Vector(1, 1, 1), 120)
+    obj_wemos = doc.addObject("Part::Feature", "Wemos_18650_Battery_Shield")
+    obj_wemos.Shape = wemos_shape
+    obj_wemos.Placement = Placement(Vector(WEMOS_X0 + 5.75, WEMOS_Y0 + 1.60, WEMOS_Z0 + 3.00), wemos_rot)
+
+    # 3. SPDT ON-ON Micro Slide Switch (exact STL positioned in left-wall pocket, actuator pointing -X)
+    sw_mesh = Mesh.Mesh(os.path.join(ROOT, "SPDT ON-ON Micro Slide Switch v7.stl"))
+    obj_sw = doc.addObject("Mesh::Feature", "SPDT_Slide_Switch")
+    obj_sw.Mesh = sw_mesh
+    sw_rot = Rotation(Vector(0, 1, 0), -90).multiply(Rotation(Vector(0, 0, 1), 90))
+    obj_sw.Placement = Placement(Vector(WALL + 1.2, SW_Y_CENTER, SW_Z_CENTER), sw_rot)
+
     doc.recompute()
     doc.saveAs(fcstd_path)
+
+    print("Placed P4    BB:", obj_p4.Shape.BoundBox)
+    print("Placed Wemos BB:", obj_wemos.Shape.BoundBox)
+    print("Placed Sw    BB:", obj_sw.Mesh.BoundBox)
+    print("Enclosure In BB: X=[%.2f, %.2f] Y=[%.2f, %.2f] Z=[%.2f, %.2f]" % (
+        WALL, WALL + INNER_X, WALL, WALL + INNER_Y, FLOOR, FLOOR + INNER_Z))
+
     FreeCAD.closeDocument(doc.Name)
 
     print("Bottom BB:", bottom.BoundBox)
