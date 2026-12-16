@@ -2,11 +2,58 @@ import type {SidebarsConfig} from '@docusaurus/plugin-content-docs';
 
 const sidebars: SidebarsConfig = {
   docsSidebar: [
-    'intro',
-    'hardware',
-    'flashing',
-    'sequencer',
-    'presets',
+    {
+      type: 'category',
+      label: 'Getting Started',
+      collapsed: false,
+      items: ['intro', 'hardware', 'flashing'],
+    },
+    {
+      type: 'category',
+      label: '8-Track Sequencer',
+      collapsed: false,
+      items: [
+        'sequencer/overview',
+        {
+          type: 'category',
+          label: 'Piano Roll (Keys & Chords)',
+          items: [
+            'sequencer/piano-roll/basics',
+            'sequencer/piano-roll/expression',
+            'sequencer/piano-roll/scales-ghosts',
+          ],
+        },
+        {
+          type: 'category',
+          label: '8×8 Pad Matrix (Drums & Samples)',
+          items: [
+            'sequencer/pads/drum-pads',
+            'sequencer/pads/step-euclidean',
+            'sequencer/pads/isomorphic-scenes',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'Timing, Mixer & Song Mode',
+          items: [
+            'sequencer/arrangement/timing-engine',
+            'sequencer/arrangement/mixer-channels',
+            'sequencer/arrangement/song-mode',
+          ],
+        },
+      ],
+    },
+    {
+      type: 'category',
+      label: 'Synth Presets (8 Slots)',
+      collapsed: false,
+      items: [
+        'presets/overview',
+        'presets/mvave-fm1-sloop',
+        'presets/mvave-fm1-jiant',
+        'presets/custom-slots',
+      ],
+    },
     'architecture',
   ],
 };

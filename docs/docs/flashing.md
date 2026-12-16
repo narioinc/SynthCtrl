@@ -26,6 +26,8 @@ Connect a USB-to-UART adapter to the Waveshare board's **ESP32-C6 UART pads** (`
 
 ## Updating Directly from the Web UI (GitHub Releases OTA)
 
+![SynthCtrl Firmware and GitHub Releases OTA View](/img/screenshots/ui-firmware-ota.png)
+
 Once both chips are running SynthCtrl, you do not need USB cables for routine updates:
 
 1. Open the **Firmware** tab in the SynthCtrl Web UI.

@@ -79,8 +79,8 @@ const config: Config = {
             {label: 'Introduction', to: '/docs/intro'},
             {label: 'Hardware & Pinout', to: '/docs/hardware'},
             {label: 'Flashing & OTA', to: '/docs/flashing'},
-            {label: '8-Track Sequencer', to: '/docs/sequencer'},
-            {label: 'M-VAVE FM-1 & Presets', to: '/docs/presets'},
+            {label: '8-Track Sequencer', to: '/docs/sequencer/overview'},
+            {label: 'M-VAVE FM-1 & Presets', to: '/docs/presets/overview'},
           ],
         },
         {
