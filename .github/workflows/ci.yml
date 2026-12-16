@@ -48,6 +48,20 @@ jobs:
           idf.py set-target esp32c6
           idf.py build
 
+  build-webui:
+    name: Build Embedded JS Web UI
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm run pack:c6
+
   build-docs:
     name: Build Docusaurus Site
     runs-on: ubuntu-latest

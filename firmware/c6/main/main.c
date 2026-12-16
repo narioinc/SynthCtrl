@@ -2,6 +2,7 @@
 #include "sc_model.h"
 #include "sc_protocol.h"
 #include "sc_version.h"
+#include "webui_bundle.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -22,19 +23,6 @@ static const char *TAG = "synthctrl_c6";
 static httpd_handle_t s_httpd = NULL;
 static int s_last_ws_fd = -1;
 
-static const char *k_phase2_html =
-    "<!doctype html><html lang='en'><head><meta charset='utf-8'/>"
-    "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
-    "<title>SynthCtrl</title>"
-    "<style>body{margin:0;background:#0b1120;color:#e2e8f0;font-family:system-ui,sans-serif;"
-    "display:flex;align-items:center;justify-content:center;min-height:100vh}"
-    ".card{max-width:560px;padding:24px;border-radius:14px;background:#131c31;border:1px solid #334155}"
-    "h1{margin:0 0 8px;color:#22d3ee}code{color:#fcd34d}</style></head>"
-    "<body><div class='card'><h1>SynthCtrl v" SC_FW_VERSION_STR "</h1>"
-    "<p>ESP32-C6 Wi-Fi + SDIO WebSocket Bridge is online.</p>"
-    "<p>8 Tracks (Ch 1-8) &middot; Piano Roll + 8x8 Pads &middot; 8 MIDI Preset Slots (Sloop, Jiant + 6 User)</p>"
-    "<p>API: <code>/api/info</code> &middot; WebSocket: <code>/ws</code></p></div></body></html>";
-
 static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
     if (!s_httpd || s_last_ws_fd < 0) return;
     httpd_ws_frame_t ws_pkt = {
@@ -46,8 +34,10 @@ static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
 }
 
 static esp_err_t root_get_handler(httpd_req_t *req) {
-    httpd_resp_set_type(req, "text/html");
-    return httpd_resp_send(req, k_phase2_html, HTTPD_RESP_USE_STRLEN);
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    return httpd_resp_send(req, (const char *)k_webui_index_gz, (ssize_t)k_webui_index_gz_len);
 }
 
 static esp_err_t info_get_handler(httpd_req_t *req) {

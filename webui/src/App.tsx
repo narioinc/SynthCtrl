@@ -1,0 +1,340 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import {
+  SC_MSG,
+  SynthCtrlTransport,
+  previewNoteAudio,
+} from './protocol/scProtocol';
+import {
+  AppState,
+  NOTE_NAMES,
+  NoteEvent,
+  SCALES,
+  TrackState,
+  createInitialState,
+  nextUid,
+} from './state/store';
+import { MidiPresetSlot } from './state/presets';
+import { PianoRoll } from './components/PianoRoll';
+import { PadMatrix } from './components/PadMatrix';
+import { SynthPresets } from './components/SynthPresets';
+import { MixerSong } from './components/MixerSong';
+import { FirmwareView } from './components/FirmwareView';
+
+export function App() {
+  const [state, setState] = useState<AppState>(() => createInitialState());
+  const transportRef = useRef<SynthCtrlTransport | null>(null);
+  const tapTimesRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    const t = new SynthCtrlTransport();
+    transportRef.current = t;
+    t.onConnectionChange = (ok) => setState((s) => ({ ...s, wsConnected: ok }));
+    t.onStatus = (st) => {
+      setState((s) => ({
+        ...s,
+        bpm: st.bpm,
+        playing: st.playing,
+        recording: st.recording,
+        usbConnected: st.usbConnected,
+        currentStep: Math.floor(st.tick / 120),
+      }));
+    };
+    t.connect();
+  }, []);
+
+  /* Offline local clock preview when browser is not connected to ESP32-C6 hardware */
+  useEffect(() => {
+    if (state.wsConnected || !state.playing) return;
+    const stepMs = (60000 / state.bpm) / 4;
+    const timer = window.setInterval(() => {
+      setState((s) => {
+        const nextStep = (s.currentStep + 1) % 64;
+        if (s.audioPreview) {
+          const anySolo = s.tracks.some((tr) => tr.solo);
+          for (const tr of s.tracks) {
+            const audible = anySolo ? tr.solo : !tr.muted;
+            if (!audible) continue;
+            const localStep = nextStep % tr.lengthSteps;
+            for (const n of tr.notes) {
+              if (Math.floor(n.startStep) === localStep) {
+                previewNoteAudio(n.pitch, n.velocity, tr.viewMode === 'pads');
+              }
+            }
+          }
+        }
+        return { ...s, currentStep: nextStep };
+      });
+    }, stepMs);
+    return () => window.clearInterval(timer);
+  }, [state.wsConnected, state.playing, state.bpm]);
+
+  const activeTrack = state.tracks[state.activeTrack];
+  const activePreset = state.presets[state.activePresetSlot];
+
+  const togglePlay = () => {
+    const next = !state.playing;
+    transportRef.current?.send(next ? SC_MSG.TRANSPORT_PLAY : SC_MSG.TRANSPORT_STOP);
+    setState((s) => ({ ...s, playing: next, currentStep: next ? 0 : s.currentStep }));
+  };
+
+  const setBpm = (bpm: number) => {
+    const clamped = Math.max(20, Math.min(300, Math.round(bpm * 10) / 10));
+    const buf = new Uint8Array(2);
+    new DataView(buf.buffer).setUint16(0, Math.round(clamped * 10), true);
+    transportRef.current?.send(SC_MSG.SET_BPM, buf);
+    setState((s) => ({ ...s, bpm: clamped }));
+  };
+
+  const handleTapTempo = () => {
+    const now = performance.now();
+    const taps = tapTimesRef.current.filter((t) => now - t < 2000);
+    taps.push(now);
+    tapTimesRef.current = taps;
+    if (taps.length >= 2) {
+      const avg = (taps[taps.length - 1] - taps[0]) / (taps.length - 1);
+      setBpm(60000 / avg);
+    }
+  };
+
+  const patchTrack = (trackId: number, patch: Partial<TrackState>) => {
+    setState((s) => {
+      const tracks = s.tracks.map((tr) => (tr.id === trackId ? { ...tr, ...patch } : tr));
+      const updated = tracks[trackId];
+      if (patch.muted !== undefined || patch.solo !== undefined) {
+        transportRef.current?.send(
+          SC_MSG.MUTE_SOLO,
+          new Uint8Array([trackId, updated.muted ? 1 : 0, updated.solo ? 1 : 0])
+        );
+      }
+      return { ...s, tracks };
+    });
+  };
+
+  const updateTrackNotes = (notes: NoteEvent[]) => {
+    patchTrack(state.activeTrack, { notes });
+  };
+
+  const sendLiveNote = (pitch: number, vel: number, on: boolean, chOverride?: number) => {
+    const ch = chOverride ?? activeTrack.midiChannel;
+    transportRef.current?.sendLiveNote(ch, pitch, vel, on);
+    if (on && state.audioPreview && !state.wsConnected) {
+      previewNoteAudio(pitch, vel, activeTrack.viewMode === 'pads');
+    }
+  };
+
+  const sendLiveCC = (ccNum: number, val: number) => {
+    transportRef.current?.sendLiveCC(activeTrack.midiChannel, ccNum, val);
+    patchTrack(state.activeTrack, {
+      ccValues: { ...activeTrack.ccValues, [ccNum]: val },
+    });
+  };
+
+  const handleEuclidean = (pitch: number, steps: number, pulses: number, rot: number) => {
+    const kept = activeTrack.notes.filter((n) => n.pitch !== pitch);
+    const added: NoteEvent[] = [];
+    for (let i = 0; i < steps; i++) {
+      const prev = Math.floor((i * pulses) / steps);
+      const curr = Math.floor(((i + 1) * pulses) / steps);
+      if (curr > prev) {
+        added.push({
+          id: nextUid(),
+          startStep: (i + rot) % steps,
+          lengthSteps: 1,
+          pitch,
+          velocity: 112,
+          probability: 100,
+          ratchet: 1,
+          microOffset: 0,
+          condition: 'ALWAYS',
+        });
+      }
+    }
+    transportRef.current?.send(
+      SC_MSG.EUCLIDEAN_GEN,
+      new Uint8Array([state.activeTrack, pitch, steps, pulses, rot, 112])
+    );
+    updateTrackNotes([...kept, ...added]);
+  };
+
+  const updatePreset = (slotId: number, updated: MidiPresetSlot) => {
+    setState((s) => ({
+      ...s,
+      presets: s.presets.map((p) => (p.slotId === slotId ? updated : p)),
+    }));
+  };
+
+  return (
+    <div class="app-shell">
+      {/* Top Transport & Navigation Bar */}
+      <header class="topbar">
+        <div class="brand">Synth<span>Ctrl</span></div>
+
+        <button class={`btn ${state.playing ? 'play-on' : ''}`} onClick={togglePlay}>
+          {state.playing ? '■ STOP' : '▶ PLAY'}
+        </button>
+        <button
+          class={`btn ${state.recording ? 'rec-on' : ''}`}
+          onClick={() => {
+            const next = !state.recording;
+            transportRef.current?.send(SC_MSG.RECORD_ARM, new Uint8Array([next ? 1 : 0]));
+            setState((s) => ({ ...s, recording: next }));
+          }}
+        >
+          ● REC
+        </button>
+        <button
+          class={`btn ${state.fillActive ? 'fill-on' : ''}`}
+          onPointerDown={() => setState((s) => ({ ...s, fillActive: true }))}
+          onPointerUp={() => setState((s) => ({ ...s, fillActive: false }))}
+        >
+          FILL
+        </button>
+
+        <div style="display:flex;align-items:center;gap:4px">
+          <input
+            class="input"
+            type="number"
+            step="0.5"
+            min="20"
+            max="300"
+            value={state.bpm}
+            style="width:68px;font-family:ui-monospace,monospace;font-weight:700"
+            onChange={(e) => setBpm(Number((e.target as HTMLInputElement).value))}
+          />
+          <button class="btn" onClick={handleTapTempo}>TAP</button>
+        </div>
+
+        <select
+          class="select"
+          value={state.scaleRoot}
+          onChange={(e) => setState((s) => ({ ...s, scaleRoot: Number((e.target as HTMLSelectElement).value) }))}
+        >
+          {NOTE_NAMES.map((n, i) => <option key={n} value={i}>{n}</option>)}
+        </select>
+        <select
+          class="select"
+          value={state.scaleName}
+          onChange={(e) => setState((s) => ({ ...s, scaleName: (e.target as HTMLSelectElement).value }))}
+        >
+          {Object.keys(SCALES).map((sc) => <option key={sc} value={sc}>{sc}</option>)}
+        </select>
+
+        {/* Main Navigation Tabs */}
+        <div style="display:flex;gap:4px;margin-left:auto">
+          <button class={`btn ${state.activeTab === 'sequencer' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'sequencer' }))}>
+            Sequencer
+          </button>
+          <button class={`btn ${state.activeTab === 'presets' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'presets' }))}>
+            Presets ({state.activePresetSlot + 1}/8)
+          </button>
+          <button class={`btn ${state.activeTab === 'mixer' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'mixer' }))}>
+            Mixer &amp; Song
+          </button>
+          <button class={`btn ${state.activeTab === 'firmware' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'firmware' }))}>
+            OTA
+          </button>
+        </div>
+
+        <span class="pill" title="WebSocket link to ESP32-C6">
+          <span class={`dot ${state.wsConnected ? 'on' : ''}`} />
+          {state.wsConnected ? 'C6 LIVE' : 'OFFLINE SIM'}
+        </span>
+      </header>
+
+      {/* 8-Track Strip (1 MIDI channel each, instant Piano Roll / 8x8 Pad switching) */}
+      <div class="track-strip">
+        {state.tracks.map((t) => (
+          <div
+            key={t.id}
+            class={`track-btn ${t.id === state.activeTrack ? 'selected' : ''} ${t.muted ? 'muted' : ''}`}
+            onClick={() => setState((s) => ({ ...s, activeTrack: t.id }))}
+          >
+            <div class="track-row">
+              <span>T{t.id + 1} · {t.name}</span>
+              <span style="color:var(--cyan);font-size:10px">CH{t.midiChannel + 1}</span>
+            </div>
+            <div class="track-meta">
+              <span>{t.viewMode === 'pianoroll' ? 'PIANO ROLL' : '8×8 PADS'}</span>
+              <span>{t.notes.length} ev</span>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Main Workspace */}
+      <main class="main-area">
+        {state.activeTab === 'sequencer' && (
+          <>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">
+              <span class="pill" style="color:var(--cyan)">
+                TRACK {activeTrack.id + 1} · {activeTrack.name} (MIDI CH {activeTrack.midiChannel + 1})
+              </span>
+              <button
+                class={`btn ${activeTrack.viewMode === 'pianoroll' ? 'active' : ''}`}
+                onClick={() => patchTrack(activeTrack.id, { viewMode: 'pianoroll' })}
+              >
+                🎹 Piano Roll (Keys &amp; Chords)
+              </button>
+              <button
+                class={`btn ${activeTrack.viewMode === 'pads' ? 'active' : ''}`}
+                onClick={() => patchTrack(activeTrack.id, { viewMode: 'pads' })}
+              >
+                🎛 8×8 Pad Matrix (Drums &amp; Samples)
+              </button>
+              <span class="pill" style="margin-left:auto;color:var(--violet)">
+                SLOT {state.activePresetSlot + 1}: {activePreset.name}
+              </span>
+            </div>
+
+            {activeTrack.viewMode === 'pianoroll' ? (
+              <PianoRoll
+                track={activeTrack}
+                allTracks={state.tracks}
+                currentStep={state.currentStep}
+                playing={state.playing}
+                scaleRoot={state.scaleRoot}
+                scaleName={state.scaleName}
+                onUpdateNotes={updateTrackNotes}
+                onLiveNote={sendLiveNote}
+              />
+            ) : (
+              <PadMatrix
+                track={activeTrack}
+                preset={activePreset}
+                currentStep={state.currentStep}
+                playing={state.playing}
+                scaleRoot={state.scaleRoot}
+                scaleName={state.scaleName}
+                onUpdateNotes={updateTrackNotes}
+                onLiveNote={sendLiveNote}
+                onEuclidean={handleEuclidean}
+              />
+            )}
+          </>
+        )}
+
+        {state.activeTab === 'presets' && (
+          <SynthPresets
+            presets={state.presets}
+            activeSlot={state.activePresetSlot}
+            track={activeTrack}
+            onSelectSlot={(slotId) => setState((s) => ({ ...s, activePresetSlot: slotId }))}
+            onUpdatePreset={updatePreset}
+            onSendCC={sendLiveCC}
+          />
+        )}
+
+        {state.activeTab === 'mixer' && (
+          <MixerSong
+            tracks={state.tracks}
+            songRows={state.songRows}
+            onPatchTrack={patchTrack}
+            onUpdateSong={(rows) => setState((s) => ({ ...s, songRows: rows }))}
+          />
+        )}
+
+        {state.activeTab === 'firmware' && <FirmwareView />}
+      </main>
+    </div>
+  );
+}

@@ -1,0 +1,299 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { NOTE_NAMES, NoteEvent, SCALES, TrackState, nextUid } from '../state/store';
+
+interface PianoRollProps {
+  track: TrackState;
+  allTracks: TrackState[];
+  currentStep: number;
+  playing: boolean;
+  scaleRoot: number;
+  scaleName: string;
+  onUpdateNotes: (notes: NoteEvent[]) => void;
+  onLiveNote: (pitch: number, vel: number, on: boolean) => void;
+}
+
+const KEY_W = 52;
+const ROW_H = 18;
+const STEP_W = 36;
+const MIN_PITCH = 36; // C2
+const MAX_PITCH = 84; // C6
+const NUM_ROWS = MAX_PITCH - MIN_PITCH + 1;
+
+const CHORD_INTERVALS: Record<string, number[]> = {
+  Single: [0],
+  Major: [0, 4, 7],
+  Minor: [0, 3, 7],
+  Maj7: [0, 4, 7, 11],
+  Min7: [0, 3, 7, 10],
+  Sus4: [0, 5, 7],
+};
+
+export function PianoRoll({
+  track,
+  allTracks,
+  currentStep,
+  playing,
+  scaleRoot,
+  scaleName,
+  onUpdateNotes,
+  onLiveNote,
+}: PianoRollProps) {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [gateSteps, setGateSteps] = useState(1);
+  const [chordMode, setChordMode] = useState<string>('Single');
+  const [showGhosts, setShowGhosts] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+
+  const scaleSet = new Set(SCALES[scaleName] ?? SCALES.Chromatic);
+  const totalWidth = KEY_W + track.lengthSteps * STEP_W;
+  const totalHeight = NUM_ROWS * ROW_H;
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = totalWidth * dpr;
+    canvas.height = totalHeight * dpr;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, totalWidth, totalHeight);
+
+    // 1. Background pitch rows + piano keyboard strip
+    for (let r = 0; r < NUM_ROWS; r++) {
+      const pitch = MAX_PITCH - r;
+      const y = r * ROW_H;
+      const pc = pitch % 12;
+      const isBlack = [1, 3, 6, 8, 10].includes(pc);
+      const inScale = scaleSet.has((pitch - scaleRoot + 120) % 12);
+
+      // Grid row background
+      ctx.fillStyle = isBlack ? '#090f1d' : inScale ? '#0f192d' : '#0b1222';
+      ctx.fillRect(KEY_W, y, totalWidth - KEY_W, ROW_H);
+
+      // Row divider
+      ctx.strokeStyle = pc === 0 ? '#334155' : '#182235';
+      ctx.beginPath();
+      ctx.moveTo(KEY_W, y + ROW_H);
+      ctx.lineTo(totalWidth, y + ROW_H);
+      ctx.stroke();
+
+      // Piano key
+      ctx.fillStyle = isBlack ? '#1e293b' : '#cbd5e1';
+      ctx.fillRect(0, y, KEY_W - 2, ROW_H - 1);
+      if (pc === 0 || pc === scaleRoot) {
+        ctx.fillStyle = isBlack ? '#e2e8f0' : '#0f172a';
+        ctx.font = 'bold 10px ui-monospace, monospace';
+        const oct = Math.floor(pitch / 12) - 1;
+        ctx.fillText(`${NOTE_NAMES[pc]}${oct}`, 6, y + 13);
+      }
+    }
+
+    // 2. Vertical step grid lines
+    for (let s = 0; s <= track.lengthSteps; s++) {
+      const x = KEY_W + s * STEP_W;
+      ctx.strokeStyle = s % 4 === 0 ? '#334155' : '#182235';
+      ctx.lineWidth = s % 4 === 0 ? 1.2 : 1;
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, totalHeight);
+      ctx.stroke();
+    }
+
+    // 3. Ghost notes from other tracks
+    if (showGhosts) {
+      ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+      for (const other of allTracks) {
+        if (other.id === track.id) continue;
+        for (const n of other.notes) {
+          if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
+          const x = KEY_W + n.startStep * STEP_W + 1;
+          const y = (MAX_PITCH - n.pitch) * ROW_H + 2;
+          ctx.fillRect(x, y, Math.max(8, n.lengthSteps * STEP_W - 2), ROW_H - 4);
+        }
+      }
+    }
+
+    // 4. Active track notes
+    for (const n of track.notes) {
+      if (n.pitch < MIN_PITCH || n.pitch > MAX_PITCH) continue;
+      const x = KEY_W + n.startStep * STEP_W + 1;
+      const y = (MAX_PITCH - n.pitch) * ROW_H + 1;
+      const w = Math.max(10, n.lengthSteps * STEP_W - 2);
+      const h = ROW_H - 2;
+
+      const isSel = n.id === selectedId;
+      ctx.fillStyle = isSel ? '#f59e0b' : n.ratchet > 1 ? '#ec4899' : '#22d3ee';
+      ctx.fillRect(x, y, w, h);
+
+      // Velocity bar indicator inside note
+      ctx.fillStyle = 'rgba(0,0,0,0.3)';
+      ctx.fillRect(x, y + h - 3, w * (1 - n.velocity / 127), 3);
+
+      if (w >= 26) {
+        ctx.fillStyle = '#05131c';
+        ctx.font = 'bold 9px ui-monospace, monospace';
+        const label = n.ratchet > 1 ? `${NOTE_NAMES[n.pitch % 12]}×${n.ratchet}` : NOTE_NAMES[n.pitch % 12];
+        ctx.fillText(label, x + 4, y + 12);
+      }
+    }
+
+    // 5. Playhead
+    if (playing) {
+      const px = KEY_W + (currentStep % track.lengthSteps) * STEP_W;
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(px, 0);
+      ctx.lineTo(px, totalHeight);
+      ctx.stroke();
+    }
+  }, [track, allTracks, currentStep, playing, scaleRoot, scaleName, showGhosts, selectedId, totalWidth, totalHeight]);
+
+  const handleCanvasClick = (ev: MouseEvent) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const y = ev.clientY - rect.top;
+    const row = Math.floor(y / ROW_H);
+    const pitch = MAX_PITCH - row;
+    if (pitch < MIN_PITCH || pitch > MAX_PITCH) return;
+
+    // Clicked keyboard strip -> audition live MIDI note
+    if (x < KEY_W) {
+      onLiveNote(pitch, 108, true);
+      window.setTimeout(() => onLiveNote(pitch, 0, false), 220);
+      return;
+    }
+
+    const step = Math.floor((x - KEY_W) / STEP_W);
+    if (step < 0 || step >= track.lengthSteps) return;
+
+    // Hit-test existing note
+    const hit = track.notes.find(
+      (n) => n.pitch === pitch && step >= n.startStep && step < n.startStep + n.lengthSteps
+    );
+    if (hit) {
+      if (ev.shiftKey) {
+        setSelectedId(hit.id);
+      } else {
+        onUpdateNotes(track.notes.filter((n) => n.id !== hit.id));
+        if (selectedId === hit.id) setSelectedId(null);
+      }
+      return;
+    }
+
+    // Add single note or chord
+    const intervals = CHORD_INTERVALS[chordMode] ?? [0];
+    const added: NoteEvent[] = [];
+    for (const semi of intervals) {
+      const p = pitch + semi;
+      if (p > 127) continue;
+      added.push({
+        id: nextUid(),
+        startStep: step,
+        lengthSteps: gateSteps,
+        pitch: p,
+        velocity: 105,
+        probability: 100,
+        ratchet: 1,
+        microOffset: 0,
+        condition: 'ALWAYS',
+      });
+      onLiveNote(p, 105, true);
+      window.setTimeout(() => onLiveNote(p, 0, false), 180);
+    }
+    if (added.length > 0) {
+      setSelectedId(added[0].id);
+      onUpdateNotes([...track.notes, ...added]);
+    }
+  };
+
+  const selectedNote = track.notes.find((n) => n.id === selectedId) ?? null;
+
+  const patchSelected = (patch: Partial<NoteEvent>) => {
+    if (!selectedNote) return;
+    onUpdateNotes(track.notes.map((n) => (n.id === selectedNote.id ? { ...n, ...patch } : n)));
+  };
+
+  const transposeAll = (delta: number) => {
+    onUpdateNotes(
+      track.notes.map((n) => ({ ...n, pitch: Math.max(0, Math.min(127, n.pitch + delta)) }))
+    );
+  };
+
+  return (
+    <div class="panel">
+      <div class="toolbar">
+        <span class="pill">PIANO ROLL · CH {track.midiChannel + 1}</span>
+        <label style="font-size:12px;color:var(--muted)">
+          Gate:
+          <select class="select" style="margin-left:4px" value={gateSteps} onChange={(e) => setGateSteps(Number((e.target as HTMLSelectElement).value))}>
+            <option value={0.5}>1/32</option>
+            <option value={1}>1/16</option>
+            <option value={2}>1/8</option>
+            <option value={4}>1/4</option>
+            <option value={8}>1/2</option>
+          </select>
+        </label>
+        <label style="font-size:12px;color:var(--muted)">
+          Stamp:
+          <select class="select" style="margin-left:4px" value={chordMode} onChange={(e) => setChordMode((e.target as HTMLSelectElement).value)}>
+            {Object.keys(CHORD_INTERVALS).map((k) => (
+              <option key={k} value={k}>{k}</option>
+            ))}
+          </select>
+        </label>
+        <button class={`btn ${showGhosts ? 'active' : ''}`} onClick={() => setShowGhosts(!showGhosts)}>
+          Ghost Notes
+        </button>
+        <button class="btn" onClick={() => transposeAll(12)}>+Oct</button>
+        <button class="btn" onClick={() => transposeAll(-12)}>-Oct</button>
+        <button class="btn" onClick={() => onUpdateNotes([])}>Clear</button>
+        <span style="font-size:11px;color:var(--muted);margin-left:auto">
+          Click to add/remove · Shift+Click to inspect note
+        </span>
+      </div>
+
+      <div class="piano-canvas-wrap" style="max-height:420px;overflow-y:auto">
+        <canvas
+          ref={canvasRef}
+          style={{ width: `${totalWidth}px`, height: `${totalHeight}px`, display: 'block', cursor: 'crosshair' }}
+          onClick={handleCanvasClick}
+        />
+      </div>
+
+      {selectedNote && (
+        <div class="toolbar" style="margin-top:10px;margin-bottom:0;padding-top:10px;border-top:1px solid var(--border)">
+          <span class="pill" style="color:var(--amber)">
+            NOTE {NOTE_NAMES[selectedNote.pitch % 12]}{Math.floor(selectedNote.pitch / 12) - 1}
+          </span>
+          <label style="font-size:12px">
+            Vel {selectedNote.velocity}
+            <input type="range" min={1} max={127} value={selectedNote.velocity} onInput={(e) => patchSelected({ velocity: Number((e.target as HTMLInputElement).value) })} />
+          </label>
+          <label style="font-size:12px">
+            Prob {selectedNote.probability}%
+            <input type="range" min={0} max={100} value={selectedNote.probability} onInput={(e) => patchSelected({ probability: Number((e.target as HTMLInputElement).value) })} />
+          </label>
+          <label style="font-size:12px">
+            Ratchet ×{selectedNote.ratchet}
+            <input type="range" min={1} max={8} value={selectedNote.ratchet} onInput={(e) => patchSelected({ ratchet: Number((e.target as HTMLInputElement).value) })} />
+          </label>
+          <label style="font-size:12px">
+            Gate
+            <select class="select" style="margin-left:4px" value={selectedNote.lengthSteps} onChange={(e) => patchSelected({ lengthSteps: Number((e.target as HTMLSelectElement).value) })}>
+              <option value={0.5}>0.5</option>
+              <option value={1}>1</option>
+              <option value={2}>2</option>
+              <option value={4}>4</option>
+              <option value={8}>8</option>
+            </select>
+          </label>
+        </div>
+      )}
+    </div>
+  );
+}
