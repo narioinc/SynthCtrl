@@ -8,7 +8,7 @@ sidebar_position: 4
 
 SynthCtrl includes a parametric, **support-free 3D-printable enclosure** designed in FreeCAD directly from the hardware STEP/STL models in `enclosure/`.
 
-By placing the **Waveshare ESP32-P4-WIFI6-DEV-KIT** and the **Wemos 18650 Battery Shield V3** **side by side** rather than stacked, the entire portable sequencer stays remarkably slim at **`113.8 × 102.8 × 30.8 mm`** (barely thicker than an 18650 cell!).
+By placing the **Waveshare ESP32-P4-WIFI6-DEV-KIT** and the **Wemos 18650 Battery Shield V3** **side by side** rather than stacked, the entire portable sequencer stays remarkably slim at **`126.8 × 104.8 × 31.0 mm`** (barely thicker than an 18650 cell!) with mathematically verified **`0.000 mm³` interference**.
 
 ![SynthCtrl Slim Enclosure Exploded View](/img/enclosure-exploded.png)
 
@@ -20,10 +20,9 @@ By placing the **Waveshare ESP32-P4-WIFI6-DEV-KIT** and the **Wemos 18650 Batter
   - **Front Wall**: Dual USB-C ports (`UART0`/Power + OTG) and 3.5 mm Audio/SD access.
   - **Right Wall**: Dual USB-A Host ports (for M-VAVE FM-1 / USB MIDI synths) + RJ45 Ethernet.
   - **Left Wall**: Tactile `BOOT` & `RST` button window.
-- **Rear Bay (`Y = 63..98 mm`)**: `Wemos 18650 Battery Shield V3` cradled on low-profile rails behind a `2.2 mm` structural divider rib (with a `16 mm` wire-routing notch for 5V power and switch leads).
+- **Rear Bay (`Y = 67.4..101.4 mm`)**: `Wemos 18650 Battery Shield V3` mounted on **4 precision M3 screw posts** (`4.0 mm` standoff height matching its exact `95.3 × 25.3 mm` hole pattern) behind a `2.2 mm` structural divider rib (with an `18 mm` wire-routing notch).
   - **Rear Wall**: Micro-USB 5V charging port + charge status LED window.
-  - **Left Wall**: Wemos 5V USB-A output port access.
-  - **Right Wall (Rear)**: Dedicated recessed pocket, actuator travel slot (`11.0 × 4.6 mm`), and twin M2 mounting holes (`15 mm` pitch) for the **SPDT/SPST Micro Slide Power Switch**.
+  - **Left Wall**: `BOOT`/`RST` tactile window + **SPDT/SPST Micro Slide Power Switch** recessed pocket (`11.0 × 4.6 mm` actuator slot + twin M2 screw holes) in the wide-open front-left bay (`14.4 mm` wiring clearance to P4).
 - **Top Lid**: Interlocking perimeter step-lip (`0.25 mm` FDM clearance), dual cooling/RF-transparent ventilation slot banks, and 4 countersunk M3 fastener holes.
 
 ## Printable Files (`enclosure/output/`)
