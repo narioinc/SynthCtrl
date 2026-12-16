@@ -1,16 +1,12 @@
 """
 SynthCtrl Slim Side-by-Side 3D-Printable Enclosure Generator (FreeCAD Python)
 Follows cad-skill FDM/DFA invariants:
-  - Exact STEP-verified coordinates for Waveshare ESP32-P4-WIFI6-DEV-KIT,
-    Wemos 18650 Battery Shield V3, and SPDT ON-ON Micro Slide Switch
-  - Chunky-cable overmold port cutouts (merged dual USB-C stadium cutout,
-    accessible Wemos Micro-USB charging input on Rear Wall + USB-A 5V out on Left Wall,
-    Dual USB-A Host + RJ45 on Right Wall split cleanly across Bottom & Top)
+  - 45-degree outer chamfers/flares on EVERY USB & port cutout (seamless across lid split)
+  - Ergonomic snap-on Slider Rocker Cap for the SPDT/SPST power switch (hides slot + grip ridges)
   - 4x ESP32-P4 standoffs + 4x Wemos M3 screw posts + 4x zero-clash SHCS M3 lid bosses
   - 2x captive BOOT/RST push-rods with open-top U-channel guide + Top-Lid retainer fin
-  - Automated 3D boolean interference assertions (all == 0.000 mm3) & STL mesh checks
-  - Exports bed-ready STLs (build-plate face on Z=0), STEPs, and assembled .FCStd with
-    Reference_Components group.
+  - Automated B-Rep, STL manifold, and 3D boolean interference assertions (all == 0.000 mm3)
+  - Exports bed-ready STLs (Z=0), STEPs, and assembled .FCStd with Reference_Components group.
 """
 
 import os
@@ -28,10 +24,11 @@ os.makedirs(OUT_DIR, exist_ok=True)
 # ---------------------------------------------------------------------------
 NOZZLE = 0.4
 XY_TOL = 0.3
-WALL = 2.4       # 6x nozzle width
+WALL = 2.4
 FLOOR = 2.4
 ROOF = 2.4
 CORNER_R = 4.5
+FLARE = 1.4      # 45-degree outer port chamfer depth & expansion
 
 INNER_X = 122.0
 INNER_Y = 100.0
@@ -44,30 +41,26 @@ OUTER_Z = INNER_Z + FLOOR + ROOF # 31.0 mm
 SPLIT_Z = FLOOR + 19.6           # Bottom = 22.0 mm, Top = 9.0 mm
 LIP_H = 2.2
 LIP_T = 1.1
-LIP_GAP = 0.3                    # XY_TOL snap-fit clearance
+LIP_GAP = 0.3
 
 # ESP32-P4 placement: flush to RIGHT inner wall (+X) & FRONT inner wall (-Y)
 P4_X0 = WALL + INNER_X - 85.0 - 0.4   # 39.0 mm
 P4_Y0 = WALL + 0.5                    # 2.9 mm
 P4_Z0 = FLOOR + 4.8                   # PCB top at Z=7.2 mm, PCB bottom at Z=5.6 mm
 
-# Exact ESP32-P4 side-actuated BOOT & RST tactile button centers (from STEP solids 1001 & 1002)
+# Exact ESP32-P4 side-actuated BOOT & RST tactile button centers
 BTN1_Y = P4_Y0 + 9.18                 # 12.08 mm
 BTN2_Y = P4_Y0 + 14.78                # 17.68 mm
 BTN_Z  = P4_Z0 + 1.40                 # 8.60 mm
 
-# Wemos 18650 Battery Shield V3 placement (rotated flat: native (x,y,z) -> (z,x,y)):
-#   X_min = 3.5 mm -> USB-A 5V Out sits 1.1 mm from inner Left Wall (100% accessible via Left Wall cutout!)
-#   PCB starts at X = 3.5 + 5.75 = 9.25 mm -> Rear-Left M3 boss at X=5.8 (r=3.2 -> XMax=9.0) has ZERO clash!
-#   Rear-Right ends at X = 3.5 + 105.05 = 108.55 mm -> Rear-Right M3 boss at X=120.5 has 12 mm clearance!
-#   Y_min = 68.0 mm -> Y_max = 102.0 mm (0.4 mm from rear inner wall) -> Micro-USB charging input right at Rear Wall!
+# Wemos 18650 Battery Shield V3 placement (rotated flat: native (x,y,z) -> (z,x,y))
 WEMOS_X0 = 3.5
 WEMOS_Y0 = WALL + 65.6                # 68.0 mm
-WEMOS_Z0 = FLOOR + 1.0                # PCB bottom (Y_native=0) at Z=6.4 mm
+WEMOS_Z0 = FLOOR + 1.0                # PCB bottom at Z=6.4 mm
 
-# SPDT Slide Switch on Left Wall (-X) in wide-open bay left of ESP32-P4 (no blocking backstop!)
-SW_Y_CENTER = WALL + 38.0
-SW_Z_CENTER = FLOOR + 11.5
+# SPDT Slide Switch on Left Wall (-X)
+SW_Y_CENTER = WALL + 38.0             # 40.4 mm
+SW_Z_CENTER = FLOOR + 11.5            # 13.9 mm
 
 
 def make_rounded_box(w, d, h, r, x0=0.0, y0=0.0, z0=0.0):
@@ -84,11 +77,49 @@ def cut_box(shape, x, y, z, w, d, h):
     return shape.cut(Part.makeBox(w, d, h, Vector(x, y, z)))
 
 
+def make_flared_port_cutout(axis, wall_outer_coord, outward_sign, u0, v0, du, dv, flare=FLARE):
+    """
+    Create a straight through-wall cutout fused with a 45-degree outer chamfer/flare pyramid.
+    axis: 'X' (u=Y, v=Z) or 'Y' (u=X, v=Z)
+    wall_outer_coord: 0.0 or OUTER_X / OUTER_Y
+    outward_sign: -1.0 (for -X / -Y outer walls) or +1.0 (for +X / +Y outer walls)
+    """
+    # Straight inner throat from inside wall to outer surface
+    in_depth = WALL + 1.8
+    # Flare starts `flare` mm inside the outer face and expands by `flare` per side at the outer face (+0.4 mm overshoot)
+    f_start = wall_outer_coord - outward_sign * flare
+    f_end   = wall_outer_coord + outward_sign * 0.4
+    f_exp   = flare + 0.4
+
+    def rect_wire(n_coord, u_a, u_b, v_a, v_b):
+        if axis == 'X':
+            pts = [Vector(n_coord, u_a, v_a), Vector(n_coord, u_b, v_a),
+                   Vector(n_coord, u_b, v_b), Vector(n_coord, u_a, v_b), Vector(n_coord, u_a, v_a)]
+        else:
+            pts = [Vector(u_a, n_coord, v_a), Vector(u_b, n_coord, v_a),
+                   Vector(u_b, n_coord, v_b), Vector(u_a, n_coord, v_b), Vector(u_a, n_coord, v_a)]
+        return Part.makePolygon(pts)
+
+    w_inner = rect_wire(f_start, u0, u0 + du, v0, v0 + dv)
+    w_outer = rect_wire(f_end, u0 - f_exp, u0 + du + f_exp, v0 - f_exp, v0 + dv + f_exp)
+    chamfer_solid = Part.makeLoft([w_inner, w_outer], True, True)
+
+    # Straight inner barrel extending into interior
+    if axis == 'X':
+        x_start = wall_outer_coord - in_depth if outward_sign > 0 else wall_outer_coord - 0.2
+        barrel = Part.makeBox(in_depth + 0.2, du, dv, Vector(x_start, u0, v0))
+    else:
+        y_start = wall_outer_coord - in_depth if outward_sign > 0 else wall_outer_coord - 0.2
+        barrel = Part.makeBox(du, in_depth + 0.2, dv, Vector(u0, y_start, v0))
+
+    return barrel.fuse(chamfer_solid)
+
+
 def make_push_rod(y_center):
     """Captive 3D-printable push-rod bridging Left Wall (X=-1.8) to P4 tactile button (X=38.3)."""
     shaft_w = 3.2
     shaft_h = 3.2
-    z_bot = BTN_Z - shaft_h / 2.0  # 7.00 mm
+    z_bot = BTN_Z - shaft_h / 2.0
     rod = Part.makeBox(40.1, shaft_w, shaft_h, Vector(-1.8, y_center - shaft_w / 2.0, z_bot))
     collar_w = 5.0
     collar_h = 4.6
@@ -97,62 +128,94 @@ def make_push_rod(y_center):
     return rod.fuse(collar)
 
 
+def make_switch_rocker():
+    """
+    Ergonomic snap-on Slider Rocker Cap for the SPDT/SPST micro slide switch on the Left Wall (-X).
+    - Thin backing flange (14.0 x 6.0 x 1.2 mm) slides cleanly 0.25 mm off the outer left wall,
+      hiding the internal switch slot in both ON and OFF positions.
+    - Sculpted thumb block (9.6 x 5.6 x 3.2 mm) with 3 tactile grip ridges on the outer face.
+    - Internal friction-fit socket (2.7 x 2.7 x 2.8 mm) slips over the switch's protruding nub.
+    """
+    gap_from_wall = 0.25
+    flange_t = 1.2
+    knob_t = 3.2
+
+    # Backing flange sitting just outside Left Wall: X = [-1.45, -0.25]
+    flange = Part.makeBox(flange_t, 14.0, 6.0,
+                          Vector(-(gap_from_wall + flange_t), SW_Y_CENTER - 7.0, SW_Z_CENTER - 3.0))
+    # Main thumb rocker body: X = [-4.65, -1.45]
+    body = Part.makeBox(knob_t, 9.6, 5.6,
+                        Vector(-(gap_from_wall + flange_t + knob_t), SW_Y_CENTER - 4.8, SW_Z_CENTER - 2.8))
+    rocker = flange.fuse(body)
+
+    # 3 tactile grip ridges along the outer -X face
+    ridge_x = -(gap_from_wall + flange_t + knob_t + 0.7)
+    for dy in (-2.6, 0.0, 2.6):
+        ridge = Part.makeBox(0.9, 1.1, 4.4, Vector(ridge_x, SW_Y_CENTER + dy - 0.55, SW_Z_CENTER - 2.2))
+        rocker = rocker.fuse(ridge)
+
+    # Cut snug friction-fit socket for the switch actuator nub (protrudes X = 0 .. -2.3 mm)
+    socket = Part.makeBox(3.0, 2.7, 2.7,
+                          Vector(-3.1, SW_Y_CENTER - 1.35, SW_Z_CENTER - 1.35))
+    rocker = rocker.cut(socket)
+    return rocker
+
+
 def make_shared_right_port_cutouts():
     """
-    Port cutouts on Right Wall (+X) that span across SPLIT_Z.
-    Per cad-skill invariant: subtract the SAME cutout solid from BOTH Bottom_Shell and Top_Lid.
+    45-degree outer-flared cutouts on Right Wall (+X) spanning SPLIT_Z.
+    Subtracted identically from BOTH Bottom_Shell and Top_Lid so the chamfer is seamless!
     """
-    c1 = Part.makeBox(WALL + 3.0, 16.8, 20.4, Vector(OUTER_X - WALL - 1.5, P4_Y0 + 0.7, P4_Z0 - 3.5))
-    c2 = Part.makeBox(WALL + 3.0, 16.8, 20.4, Vector(OUTER_X - WALL - 1.5, P4_Y0 + 18.7, P4_Z0 - 3.5))
-    c3 = Part.makeBox(WALL + 3.0, 17.8, 18.4, Vector(OUTER_X - WALL - 1.5, P4_Y0 + 36.9, P4_Z0 - 4.4))
+    c1 = make_flared_port_cutout('X', OUTER_X, +1.0, P4_Y0 + 0.7,  P4_Z0 - 3.5, 16.8, 20.4)
+    c2 = make_flared_port_cutout('X', OUTER_X, +1.0, P4_Y0 + 18.7, P4_Z0 - 3.5, 16.8, 20.4)
+    c3 = make_flared_port_cutout('X', OUTER_X, +1.0, P4_Y0 + 36.9, P4_Z0 - 4.4, 17.8, 18.4)
     return c1.fuse(c2).fuse(c3)
 
 
 def build_bottom_shell():
-    # --- UNION ALL STRUCTURAL GEOMETRY FIRST (cad-skill Gate 3.4: Cutouts LAST) ---
+    # --- UNION ALL STRUCTURAL GEOMETRY FIRST ---
     outer = make_rounded_box(OUTER_X, OUTER_Y, SPLIT_Z, CORNER_R)
     inner = make_rounded_box(INNER_X, INNER_Y, SPLIT_Z - FLOOR + 1.0, max(1.5, CORNER_R - WALL),
                              WALL, WALL, FLOOR)
     shell = outer.cut(inner)
 
-    # Interlocking perimeter lip
     lip_outer = make_rounded_box(OUTER_X - 2.0 * LIP_T, OUTER_Y - 2.0 * LIP_T, LIP_H,
                                  max(1.5, CORNER_R - LIP_T), LIP_T, LIP_T, SPLIT_Z)
     lip_inner = make_rounded_box(INNER_X, INNER_Y, LIP_H + 1.0, max(1.5, CORNER_R - WALL),
                                  WALL, WALL, SPLIT_Z - 0.5)
     shell = shell.fuse(lip_outer.cut(lip_inner))
 
-    # 4x Enclosure M3 Screw Bosses (100% clear of BOTH P4 and Wemos PCBs & USB-A!)
+    # 4x Enclosure M3 Screw Bosses
     boss_r = 3.2
     insert_r = 2.05
     boss_coords = [
-        (6.0, 6.0),                  # Front-Left
-        (OUTER_X - 6.0, 63.4),       # Mid-Right (between P4 YMax=59.4 & Wemos YMin=68.0)
-        (5.8, OUTER_Y - 6.0),        # Rear-Left (XMax=9.0 < Wemos PCB XMin=9.25; YMin=95.6 > USB-A YMax=91.5)
-        (OUTER_X - 6.0, OUTER_Y - 6.0), # Rear-Right (XMin=117.6 > Wemos XMax=108.55)
+        (6.0, 6.0),
+        (OUTER_X - 6.0, 63.4),
+        (5.8, OUTER_Y - 6.0),
+        (OUTER_X - 6.0, OUTER_Y - 6.0),
     ]
     for bx, by in boss_coords:
         shell = shell.fuse(Part.makeCylinder(boss_r, SPLIT_Z - FLOOR, Vector(bx, by, FLOOR)))
 
-    # Internal Divider Rib between P4 Bay and 18650 Battery Bay (with 18 mm wire-routing channel)
-    div_y = WALL + 59.5  # 61.9..64.1 mm
+    # Internal Divider Rib with 18 mm wire-routing notch
+    div_y = WALL + 59.5
     div_h = 10.5
     div_t = 2.2
     divider = Part.makeBox(INNER_X - 10.0, div_t, div_h, Vector(WALL, div_y, FLOOR))
     wire_notch = Part.makeBox(18.0, div_t + 2.0, div_h - 2.0, Vector(WALL + 14.0, div_y - 1.0, FLOOR + 2.0))
     shell = shell.fuse(divider.cut(wire_notch))
 
-    # 4x ESP32-P4 PCB Mounting Standoffs (exact 58x49 mm hole pattern)
+    # 4x ESP32-P4 PCB Mounting Standoffs
     p4_holes = [(3.5, 3.5), (3.5, 52.5), (61.5, 3.5), (61.5, 52.5)]
-    p4_post_h = (P4_Z0 - 1.6) - FLOOR  # 3.2 mm
+    p4_post_h = (P4_Z0 - 1.6) - FLOOR
     for hx, hy in p4_holes:
         sx, sy = P4_X0 + hx, P4_Y0 + hy
         shell = shell.fuse(Part.makeCylinder(3.0, p4_post_h, Vector(sx, sy, FLOOR)))
         shell = shell.fuse(Part.makeCylinder(1.2, p4_post_h + 1.2, Vector(sx, sy, FLOOR)))
 
-    # 4x Wemos 18650 Battery Shield M3 Screw Posts (exact 95.3 x 25.3 mm hole pattern)
+    # 4x Wemos 18650 Battery Shield M3 Screw Posts
     wemos_holes_native = [(2.7, 2.0), (28.0, 2.0), (2.7, 97.3), (28.0, 97.3)]
-    wemos_post_h = (WEMOS_Z0 + 3.00) - FLOOR  # 4.0 mm
+    wemos_post_h = (WEMOS_Z0 + 3.00) - FLOOR
     for nx, nz in wemos_holes_native:
         wx = WEMOS_X0 + 5.75 + nz
         wy = WEMOS_Y0 + 1.60 + nx
@@ -173,45 +236,37 @@ def build_bottom_shell():
                               guide_len + 2.0, slot_w, guide_top_z - slot_floor_z + 2.0)
     shell = shell.fuse(guide_block)
 
-    # --- SUBTRACT ALL PORT CUTOUTS & FASTENER HOLES LAST ---
-    # A. Front Wall (-Y):
-    #    Merged chunky-cable stadium opening for Dual USB-C #1 (X=45.6..55.2) + USB-C #2 (X=61.4..71.0)
-    #    (Per cad-skill: bridge between 14 mm overmolds would be < 2.0 mm, so merge into one 30.0 x 8.4 mm opening!)
-    shell = cut_box(shell, P4_X0 + 4.4, -1.0, P4_Z0 - 2.0, 30.0, WALL + 2.5, 8.4)
-    #    Audio / SD cutout (X=88.7..96.6, Z=6.7..12.5 -> 11.2 x 8.4 mm)
-    shell = cut_box(shell, P4_X0 + 48.0, -1.0, P4_Z0 - 1.4, 11.2, WALL + 2.5, 8.4)
+    # --- SUBTRACT ALL 45-DEGREE CHAMFERED PORT CUTOUTS & FASTENER HOLES LAST ---
+    # A. Front Wall (-Y): Chamfered Dual USB-C Stadium + Chamfered Audio/SD
+    shell = shell.cut(make_flared_port_cutout('Y', 0.0, -1.0, P4_X0 + 4.4,  P4_Z0 - 2.0, 30.0, 8.4))
+    shell = shell.cut(make_flared_port_cutout('Y', 0.0, -1.0, P4_X0 + 48.0, P4_Z0 - 1.4, 11.2, 8.4))
 
-    # B. Right Wall (+X): Shared Dual USB-A Host + RJ45 cutouts
+    # B. Right Wall (+X): Shared Chamfered Dual USB-A Host + RJ45
     shell = shell.cut(make_shared_right_port_cutouts())
 
     # C. Left Wall (-X):
-    #    2x Captive Push-Rod holes (BOOT & RST)
+    #    2x Captive Push-Rod holes
     for by in (BTN1_Y, BTN2_Y):
         shell = cut_box(shell, -1.0, by - 1.9, BTN_Z - 1.9, WALL + 2.5, 3.8, 3.8)
-    #    SPDT Power Slide Switch actuator slot + 2x M2 flange holes
+    #    SPDT Power Slide Switch slot + 2x M2 flange holes
     shell = cut_box(shell, -1.0, SW_Y_CENTER - 5.5, SW_Z_CENTER - 2.3, WALL + 3.0, 11.0, 4.6)
     for dy in (-7.5, 7.5):
         sh = Part.makeCylinder(1.1, WALL + 4.0, Vector(-1.0, SW_Y_CENTER + dy, SW_Z_CENTER), Vector(1, 0, 0))
         shell = shell.cut(sh)
-    #    Wemos 18650 USB-A 5V Output Port cutout (solid[10]: Y=[76.3, 91.5], Z=[4.4, 14.3] -> chunky 17.2 x 11.6 mm!)
-    shell = cut_box(shell, -1.0, WEMOS_Y0 + 7.3, WEMOS_Z0 + 0.4, WALL + 3.0, 17.2, 11.6)
+    #    Chamfered Wemos USB-A 5V Output Port cutout
+    shell = shell.cut(make_flared_port_cutout('X', 0.0, -1.0, WEMOS_Y0 + 7.3, WEMOS_Z0 + 0.4, 17.2, 11.6))
 
     # D. Rear Wall (+Y):
-    #    Wemos 18650 Micro-USB Charging Input Port (solid[16]: X=[94.6, 102.4], Z=[3.8, 7.2] -> chunky 15.0 x 8.6 mm!)
-    shell = cut_box(shell, WEMOS_X0 + 87.5, OUTER_Y - WALL - 1.5, WEMOS_Z0 - 1.0, 15.0, WALL + 3.0, 8.6)
-    #    Charge Status LED window
+    #    Chamfered Wemos Micro-USB Charging Input Port cutout + Charge LED window
+    shell = shell.cut(make_flared_port_cutout('Y', OUTER_Y, +1.0, WEMOS_X0 + 87.5, WEMOS_Z0 - 1.0, 15.0, 8.6))
     led_hole = Part.makeCylinder(1.8, WALL + 3.0, Vector(WEMOS_X0 + 81.5, OUTER_Y - WALL - 1.5, WEMOS_Z0 + 3.5), Vector(0, 1, 0))
     shell = shell.cut(led_hole)
 
-    # E. Drill M3 Heat-Set Insert holes into the 4 enclosure bosses
+    # E/F/G. Fastener holes
     for bx, by in boss_coords:
         shell = shell.cut(Part.makeCylinder(insert_r, 8.0, Vector(bx, by, SPLIT_Z - 7.5)))
-
-    # F. Drill M2.5 screw pilot holes in P4 standoffs
     for hx, hy in p4_holes:
         shell = shell.cut(Part.makeCylinder(0.9, p4_post_h + 2.0, Vector(P4_X0 + hx, P4_Y0 + hy, FLOOR + 0.8)))
-
-    # G. Drill M2.5/M3 screw pilot holes in the 4 Wemos mounting posts
     for nx, nz in wemos_holes_native:
         wx = WEMOS_X0 + 5.75 + nz
         wy = WEMOS_Y0 + 1.60 + nx
@@ -234,22 +289,21 @@ def build_top_lid(boss_coords):
                               LIP_T - LIP_GAP, LIP_T - LIP_GAP, SPLIT_Z - 0.1)
     lid = lid.cut(groove)
 
-    # 4x SHCS M3 Flat Counterbored Screw Holes + internal boss pads
     for bx, by in boss_coords:
         lid = lid.fuse(Part.makeCylinder(3.2, lid_h - LIP_H - 0.3, Vector(bx, by, SPLIT_Z + LIP_H + 0.3)))
         lid = lid.cut(Part.makeCylinder(1.65, lid_h + 2.0, Vector(bx, by, SPLIT_Z - 1.0)))
         lid = lid.cut(Part.makeCylinder(3.0, 2.4, Vector(bx, by, OUTER_Z - 2.2)))
 
-    # Top-Lid Push-Rod Retainer Fin (stops 0.35 mm above push-rods at Z=10.55)
+    # Top-Lid Push-Rod Retainer Fin (0.35 mm above push-rods)
     fin_bot_z = BTN_Z + 1.6 + 0.35
     fin_h = (OUTER_Z - ROOF) - fin_bot_z
     lid = lid.fuse(Part.makeBox(12.0, (BTN2_Y + 3.0) - (BTN1_Y - 3.0), fin_h,
                                 Vector(17.0, BTN1_Y - 3.0, fin_bot_z)))
 
-    # Subtract shared Right Wall USB-A/RJ45 cutouts LAST
+    # Subtract shared 45-degree chamfered Right Wall cutouts LAST
     lid = lid.cut(make_shared_right_port_cutouts())
 
-    # Ventilation slots over ESP32-P4 & 18650 Battery Bay
+    # Ventilation slots
     for i in range(6):
         vx = WALL + 24.0 + i * 12.0
         lid = cut_box(lid, vx, WALL + 16.0, OUTER_Z - ROOF - 1.0, 4.0, 26.0, ROOF + 2.0)
@@ -271,55 +325,63 @@ def main():
     top = build_top_lid(boss_coords)
     btn_rst = make_push_rod(BTN1_Y)
     btn_boot = make_push_rod(BTN2_Y)
+    rocker = make_switch_rocker()
     buttons_pair = Part.makeCompound([btn_rst, btn_boot])
 
-    # B-Rep validity checks
     assert bottom.isValid() and bottom.isClosed(), "Bottom_Shell B-Rep invalid!"
     assert top.isValid() and top.isClosed(), "Top_Lid B-Rep invalid!"
     assert btn_rst.isValid() and btn_boot.isValid(), "Push-rod B-Rep invalid!"
+    assert rocker.isValid() and rocker.isClosed(), "Switch_Rocker B-Rep invalid!"
 
-    # Export STEPs (assembled coordinates)
+    # Export STEPs
     bottom.exportStep(os.path.join(OUT_DIR, "synthctrl_bottom.step"))
     top.exportStep(os.path.join(OUT_DIR, "synthctrl_top.step"))
     buttons_pair.exportStep(os.path.join(OUT_DIR, "synthctrl_buttons.step"))
-    Part.makeCompound([bottom, top, btn_rst, btn_boot]).exportStep(
+    rocker.exportStep(os.path.join(OUT_DIR, "synthctrl_switch_rocker.step"))
+    Part.makeCompound([bottom, top, btn_rst, btn_boot, rocker]).exportStep(
         os.path.join(OUT_DIR, "synthctrl_enclosure_assembly.step")
     )
 
-    # Export print-ready STLs oriented with build-plate face on Z=0 (cad-skill Gate 4.2)
+    # Export print-ready STLs oriented on Z=0
     bot_stl = os.path.join(OUT_DIR, "synthctrl_bottom.stl")
     top_stl = os.path.join(OUT_DIR, "synthctrl_top.stl")
     btn_stl = os.path.join(OUT_DIR, "synthctrl_buttons.stl")
+    rkr_stl = os.path.join(OUT_DIR, "synthctrl_switch_rocker.stl")
 
     bottom.exportStl(bot_stl, 0.05)
 
-    # Flip Top_Lid upside down so flat roof rests on Z=0 (zero supports!)
     top_print = top.copy()
     top_print.rotate(Vector(0, OUTER_Y / 2.0, OUTER_Z / 2.0), Vector(1, 0, 0), 180)
     top_print.translate(Vector(0, 0, -top_print.BoundBox.ZMin))
     top_print.exportStl(top_stl, 0.05)
 
-    # Place Push-Rods flat on Z=0
     btn_print = buttons_pair.copy()
     btn_print.translate(Vector(-btn_print.BoundBox.XMin, -btn_print.BoundBox.YMin, -btn_print.BoundBox.ZMin))
     btn_print.exportStl(btn_stl, 0.05)
 
+    # Print Switch Rocker lying flat on its outer ridged face (or side face) on Z=0
+    rkr_print = rocker.copy()
+    rkr_print.translate(Vector(-rkr_print.BoundBox.XMin, -rkr_print.BoundBox.YMin, -rkr_print.BoundBox.ZMin))
+    rkr_print.exportStl(rkr_stl, 0.05)
+
     f_bot = check_stl_mesh(bot_stl)
     f_top = check_stl_mesh(top_stl)
     f_btn = check_stl_mesh(btn_stl)
+    f_rkr = check_stl_mesh(rkr_stl)
 
-    # Save native FreeCAD project file (.FCStd) with Reference_Components group (cad-skill Gate 4.2)
+    # Save native FreeCAD project file (.FCStd) with Reference_Components group
     fcstd_path = os.path.join(OUT_DIR, "SynthCtrl_Enclosure.FCStd")
     doc = FreeCAD.newDocument("SynthCtrl_Enclosure")
 
-    obj_bottom = doc.addObject("Part::Feature", "Bottom_Shell")
-    obj_bottom.Shape = bottom
-    obj_top = doc.addObject("Part::Feature", "Top_Lid")
-    obj_top.Shape = top
-    obj_btn1 = doc.addObject("Part::Feature", "RST_PushRod")
-    obj_btn1.Shape = btn_rst
-    obj_btn2 = doc.addObject("Part::Feature", "BOOT_PushRod")
-    obj_btn2.Shape = btn_boot
+    for name, shp in [
+        ("Bottom_Shell", bottom),
+        ("Top_Lid", top),
+        ("RST_PushRod", btn_rst),
+        ("BOOT_PushRod", btn_boot),
+        ("Switch_Rocker", rocker),
+    ]:
+        o = doc.addObject("Part::Feature", name)
+        o.Shape = shp
 
     ref_grp = doc.addObject("App::DocumentObjectGroup", "Reference_Components")
 
@@ -348,25 +410,21 @@ def main():
 
     # Gate 4.1: Automated 3D boolean interference assertions
     wemos_placed = obj_wemos.Shape
-    inter_bot_top   = bottom.common(top).Volume
-    inter_wemos_bot = bottom.common(wemos_placed).Volume
-    inter_wemos_top = top.common(wemos_placed).Volume
-    inter_btn1_bot  = bottom.common(btn_rst).Volume
-    inter_btn1_top  = top.common(btn_rst).Volume
-    inter_btn2_bot  = bottom.common(btn_boot).Volume
-    inter_btn2_top  = top.common(btn_boot).Volume
-
-    print(f"STL Meshes OK -> Bottom: {f_bot} tris | Top (Z=0 inverted): {f_top} tris | Buttons: {f_btn} tris")
-    print(f"3D Clash Check -> Bottom/Top: {inter_bot_top:.3f} mm3")
-    print(f"3D Clash Check -> Wemos/Bot:  {inter_wemos_bot:.3f} mm3 | Wemos/Top: {inter_wemos_top:.3f} mm3")
-    print(f"3D Clash Check -> RST/Bot:    {inter_btn1_bot:.3f} mm3 | RST/Top:   {inter_btn1_top:.3f} mm3")
-    print(f"3D Clash Check -> BOOT/Bot:   {inter_btn2_bot:.3f} mm3 | BOOT/Top:  {inter_btn2_top:.3f} mm3")
-
-    assert inter_bot_top < 1e-3, f"Bottom/Top clash: {inter_bot_top}"
-    assert inter_wemos_bot < 1e-3, f"Wemos/Bottom clash: {inter_wemos_bot}"
-    assert inter_wemos_top < 1e-3, f"Wemos/Top clash: {inter_wemos_top}"
-    assert inter_btn1_bot < 1e-3 and inter_btn1_top < 1e-3, "RST push-rod clash!"
-    assert inter_btn2_bot < 1e-3 and inter_btn2_top < 1e-3, "BOOT push-rod clash!"
+    checks = {
+        "Bottom/Top":  bottom.common(top).Volume,
+        "Wemos/Bot":   bottom.common(wemos_placed).Volume,
+        "Wemos/Top":   top.common(wemos_placed).Volume,
+        "RST/Bot":     bottom.common(btn_rst).Volume,
+        "RST/Top":     top.common(btn_rst).Volume,
+        "BOOT/Bot":    bottom.common(btn_boot).Volume,
+        "BOOT/Top":    top.common(btn_boot).Volume,
+        "Rocker/Bot":  bottom.common(rocker).Volume,
+        "Rocker/Top":  top.common(rocker).Volume,
+    }
+    print(f"STL Meshes OK -> Bot:{f_bot} Top:{f_top} Btns:{f_btn} Rocker:{f_rkr}")
+    for k, v in checks.items():
+        print(f"3D Clash Check -> {k:11s}: {v:.3f} mm3")
+        assert v < 1e-3, f"Clash detected in {k}: {v} mm3"
     print("ALL CAD-SKILL GATE 4 VERIFICATION ASSERTIONS PASSED!")
 
     FreeCAD.closeDocument(doc.Name)
