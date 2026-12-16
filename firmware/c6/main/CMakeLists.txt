@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "main.c"
         "link_sdio_slave.c"
+        "ota_manager.c"
     INCLUDE_DIRS
         "."
     REQUIRES

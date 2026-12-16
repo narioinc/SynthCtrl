@@ -27,6 +27,9 @@ export function FirmwareView() {
   const [release, setRelease] = useState<GithubRelease | null>(null);
   const [statusMsg, setStatusMsg] = useState('Click "Check GitHub Releases" to fetch the latest P4 + C6 build.');
   const [checking, setChecking] = useState(false);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [wifiSsid, setWifiSsid] = useState('');
+  const [wifiPass, setWifiPass] = useState('');
 
   useEffect(() => {
     fetch('/api/info')
@@ -34,10 +37,36 @@ export function FirmwareView() {
       .then((data) => {
         if (data?.version) setInfo(data);
       })
-      .catch(() => {
-        /* offline preview mode */
-      });
+      .catch(() => {});
   }, []);
+
+  const uploadBinary = (target: 'p4' | 'c6', blob: Blob, label: string) => {
+    setProgress(0);
+    setStatusMsg(`Flashing ${target.toUpperCase()} (${label}, ${Math.round(blob.size / 1024)} KB)...`);
+
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', `/api/ota/${target}`);
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        setProgress(Math.round((ev.loaded / ev.total) * 100));
+      }
+    };
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) {
+        setProgress(100);
+        setStatusMsg(`${target.toUpperCase()} OTA succeeded! Chip is rebooting into the new firmware slot.`);
+      } else {
+        setProgress(null);
+        setStatusMsg(`${target.toUpperCase()} OTA failed (HTTP ${xhr.status}): ${xhr.responseText || 'error'}`);
+      }
+    };
+    xhr.onerror = () => {
+      setProgress(null);
+      setStatusMsg(`Upload failed — make sure you are connected to SynthCtrl Wi-Fi.`);
+    };
+    xhr.send(blob);
+  };
 
   const checkGithub = async () => {
     setChecking(true);
@@ -45,7 +74,7 @@ export function FirmwareView() {
     try {
       const res = await fetch(`https://api.github.com/repos/${info.repo}/releases/latest`);
       if (!res.ok) {
-        setStatusMsg(`No published GitHub release found yet (HTTP ${res.status}). Push a v* tag to trigger CI release.`);
+        setStatusMsg(`No published GitHub release found yet (HTTP ${res.status}). Push a v* tag to publish.`);
         setRelease(null);
       } else {
         const data = (await res.json()) as GithubRelease;
@@ -53,9 +82,42 @@ export function FirmwareView() {
         setStatusMsg(`Latest release available: ${data.tag_name}`);
       }
     } catch {
-      setStatusMsg('Could not reach GitHub API (connect to Wi-Fi STA or upload .bin manually below).');
+      setStatusMsg('Could not reach GitHub API (configure Home Wi-Fi STA below or upload a .bin file).');
     } finally {
       setChecking(false);
+    }
+  };
+
+  const flashReleaseAsset = async (target: 'p4' | 'c6', url: string, name: string) => {
+    try {
+      setStatusMsg(`Downloading ${name} from GitHub Releases...`);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const blob = await res.blob();
+      uploadBinary(target, blob, name);
+    } catch {
+      setStatusMsg(`Browser could not download ${name} directly (CORS/offline). Download it manually and use Offline Upload below.`);
+    }
+  };
+
+  const saveWifiSta = async () => {
+    if (!wifiSsid.trim()) {
+      setStatusMsg('Please enter a Wi-Fi SSID.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/wifi', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ssid: wifiSsid.trim(), password: wifiPass }),
+      });
+      if (res.ok) {
+        setStatusMsg(`Saved Wi-Fi STA "${wifiSsid.trim()}". ESP32-C6 is now connecting in AP+STA dual mode.`);
+      } else {
+        setStatusMsg(`Failed to save Wi-Fi credentials (HTTP ${res.status}).`);
+      }
+    } catch {
+      setStatusMsg('Could not reach ESP32-C6 /api/wifi endpoint (offline preview mode).');
     }
   };
 
@@ -91,17 +153,36 @@ export function FirmwareView() {
 
         <div style="padding:10px 12px;border-radius:8px;background:#0b1120;border:1px solid var(--border);font-size:12px">
           {statusMsg}
+          {progress !== null && (
+            <div style="margin-top:8px;height:8px;border-radius:4px;background:#1e293b;overflow:hidden">
+              <div style={{ width: `${progress}%`, height: '100%', background: 'var(--cyan)', transition: 'width 0.15s' }} />
+            </div>
+          )}
         </div>
 
         {release && (
           <div style="margin-top:12px;padding:12px;border-radius:8px;background:#0b1120;border:1px solid var(--cyan)">
             <div style="font-weight:700;margin-bottom:6px">{release.name || release.tag_name}</div>
             <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:8px">
-              {release.assets.map((a) => (
-                <a key={a.name} href={a.browser_download_url} class="btn" style="text-decoration:none">
-                  ⬇ {a.name} ({Math.round(a.size / 1024)} KB)
-                </a>
-              ))}
+              {release.assets.map((a) => {
+                const isP4 = a.name.includes('p4') && a.name.endsWith('.bin');
+                const isC6 = a.name.includes('c6') && a.name.endsWith('.bin');
+                return (
+                  <div key={a.name} style="display:flex;gap:6px;align-items:center">
+                    <a href={a.browser_download_url} class="btn" style="text-decoration:none">
+                      ⬇ {a.name} ({Math.round(a.size / 1024)} KB)
+                    </a>
+                    {(isP4 || isC6) && (
+                      <button
+                        class="btn active"
+                        onClick={() => flashReleaseAsset(isP4 ? 'p4' : 'c6', a.browser_download_url, a.name)}
+                      >
+                        Flash {isP4 ? 'P4' : 'C6'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -109,26 +190,48 @@ export function FirmwareView() {
 
       <div class="panel">
         <div class="toolbar">
-          <span class="pill">OFFLINE / SOFTAP FIRMWARE UPLOAD</span>
+          <span class="pill">OFFLINE / SOFTAP FIRMWARE UPLOAD (P4 OVER SDIO · C6 DIRECT)</span>
         </div>
         <p style="font-size:12px;color:var(--muted);margin-top:0">
-          When connected directly to the SynthCtrl Wi-Fi SoftAP without internet access, download <code>synthctrl-p4-app.bin</code> or <code>synthctrl-c6-app.bin</code> from GitHub Releases and upload here to flash over OTA with SHA-256 verification and automatic rollback protection.
+          Select <code>synthctrl-p4-app.bin</code> or <code>synthctrl-c6-app.bin</code> from GitHub Releases. P4 images stream over the onboard 4-bit SDIO bus into P4&apos;s inactive OTA slot; both chips verify and protect against bad flashes with automatic rollback.
         </p>
         <div style="display:flex;flex-wrap:wrap;gap:10px">
-          <label class="btn">
-            Select P4 Binary (.bin)
+          <label class="btn active">
+            Upload &amp; Flash P4 (.bin)
             <input type="file" accept=".bin" style="display:none" onChange={(e) => {
               const f = (e.target as HTMLInputElement).files?.[0];
-              if (f) setStatusMsg(`Selected P4 image: ${f.name} (${Math.round(f.size / 1024)} KB) — ready for Phase 4 OTA upload endpoint.`);
+              if (f) uploadBinary('p4', f, f.name);
             }} />
           </label>
-          <label class="btn">
-            Select C6 Binary (.bin)
+          <label class="btn active">
+            Upload &amp; Flash C6 (.bin)
             <input type="file" accept=".bin" style="display:none" onChange={(e) => {
               const f = (e.target as HTMLInputElement).files?.[0];
-              if (f) setStatusMsg(`Selected C6 image: ${f.name} (${Math.round(f.size / 1024)} KB) — ready for Phase 4 OTA upload endpoint.`);
+              if (f) uploadBinary('c6', f, f.name);
             }} />
           </label>
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <span class="pill">WI-FI HOME NETWORK (AP+STA DUAL MODE)</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <input
+            class="input"
+            placeholder="Home Wi-Fi SSID"
+            value={wifiSsid}
+            onInput={(e) => setWifiSsid((e.target as HTMLInputElement).value)}
+          />
+          <input
+            class="input"
+            type="password"
+            placeholder="Password"
+            value={wifiPass}
+            onInput={(e) => setWifiPass((e.target as HTMLInputElement).value)}
+          />
+          <button class="btn active" onClick={saveWifiSta}>Connect &amp; Save</button>
         </div>
       </div>
     </div>

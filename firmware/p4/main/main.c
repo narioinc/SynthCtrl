@@ -1,5 +1,6 @@
 #include "board_pins.h"
 #include "link_sdio_host.h"
+#include "ota_receiver.h"
 #include "project_store.h"
 #include "sc_ringbuf.h"
 #include "sc_version.h"
@@ -14,6 +15,13 @@
 static const char *TAG = "synthctrl_p4";
 static sc_midi_ring_t s_midi_tx_ring;
 static sc_midi_ring_t s_midi_rx_ring;
+
+static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
+    if (sc_p4_ota_handle_frame(hdr, payload)) {
+        return;
+    }
+    sc_seq_dispatch_frame(hdr, payload);
+}
 
 void app_main(void) {
     ESP_LOGI(TAG, "SynthCtrl ESP32-P4 Firmware v%s (%s)", SC_FW_VERSION_STR, SC_BOARD_NAME);
@@ -33,7 +41,7 @@ void app_main(void) {
     sc_usb_midi_host_init(&s_midi_tx_ring, &s_midi_rx_ring);
 
     /* Core 0: 4-bit SDIO Host link to ESP32-C6 */
-    sc_link_p4_init(sc_seq_dispatch_frame);
+    sc_link_p4_init(on_c6_frame);
 
     ESP_LOGI(TAG, "SynthCtrl P4 online (8 tracks, 8 MIDI preset slots, 480 PPQN)");
 

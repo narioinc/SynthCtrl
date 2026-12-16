@@ -5,6 +5,7 @@ idf_component_register(
         "usb_midi_host.c"
         "project_store.c"
         "link_sdio_host.c"
+        "ota_receiver.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -17,5 +18,6 @@ idf_component_register(
         esp_timer
         nvs_flash
         app_update
+        mbedtls
         espressif__usb
 )

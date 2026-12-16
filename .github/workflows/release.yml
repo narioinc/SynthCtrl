@@ -27,12 +27,34 @@ jobs:
           name: p4-bin
           path: release-artifacts/synthctrl-p4-app.bin
 
+  build-webui:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm run pack:c6
+      - uses: actions/upload-artifact@v4
+        with:
+          name: webui-header
+          path: firmware/c6/main/webui_bundle.h
+
   build-c6:
+    needs: [ build-webui ]
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:v6.1.1
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: webui-header
+          path: firmware/c6/main
       - name: Build ESP32-C6 release binary
         run: |
           cd firmware/c6

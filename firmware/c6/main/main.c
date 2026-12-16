@@ -1,4 +1,5 @@
 #include "link_sdio_slave.h"
+#include "ota_manager.h"
 #include "sc_model.h"
 #include "sc_protocol.h"
 #include "sc_version.h"
@@ -98,13 +99,15 @@ static void start_http_server(void) {
     httpd_register_uri_handler(s_httpd, &uri_root);
     httpd_register_uri_handler(s_httpd, &uri_info);
     httpd_register_uri_handler(s_httpd, &uri_ws);
-    ESP_LOGI(TAG, "HTTP + WebSocket bridge started on port %d", cfg.server_port);
+    sc_c6_ota_register_endpoints(s_httpd);
+    ESP_LOGI(TAG, "HTTP + WebSocket + OTA server started on port %d", cfg.server_port);
 }
 
 static void start_wifi_softap(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_netif_create_default_wifi_ap();
+    esp_netif_create_default_wifi_sta();
 
     wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));
@@ -122,6 +125,7 @@ static void start_wifi_softap(void) {
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
+    sc_c6_wifi_load_sta_if_saved();
     ESP_LOGI(TAG, "Wi-Fi SoftAP ready — SSID: %s  Pass: %s  URL: http://192.168.4.1",
              SC_AP_SSID, SC_AP_PASS);
 }
