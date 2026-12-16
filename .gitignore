@@ -21,9 +21,12 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
-# OS / Editor
+# OS / Editor / CAD backups
 .DS_Store
 Thumbs.db
 .vscode/
 .idea/
 *.swp
+*.FCBak
+__pycache__/
+*.pyc
