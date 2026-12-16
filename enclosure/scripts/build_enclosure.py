@@ -234,6 +234,15 @@ def build_top_lid(boss_coords):
         lid = lid.cut(Part.makeCylinder(1.65, lid_h + 2.0, Vector(bx, by, SPLIT_Z - 1.0)))
         lid = lid.cut(Part.makeCylinder(3.1, 2.4, Vector(bx, by, OUTER_Z - 2.2)))
 
+    # Top-Lid Push-Rod Retainer Fin: reaches down to 0.35 mm above the push-rods (Z=10.55)
+    # so the rods drop easily into the open U-channels during assembly, then are fully captive
+    # on all 4 sides once the lid closes (prints vertically upward with zero supports!)
+    fin_bot_z = BTN_Z + 1.6 + 0.35  # 10.55 mm (0.35 mm vertical running clearance above 10.20 mm rods)
+    fin_h = (OUTER_Z - ROOF) - fin_bot_z
+    retainer_fin = Part.makeBox(12.0, (BTN2_Y + 3.0) - (BTN1_Y - 3.0), fin_h,
+                                Vector(17.0, BTN1_Y - 3.0, fin_bot_z))
+    lid = lid.fuse(retainer_fin)
+
     # Ventilation slots over ESP32-P4 & 18650 Battery Bay
     for i in range(6):
         vx = WALL + 24.0 + i * 12.0
@@ -301,9 +310,12 @@ def main():
     inter_wemos_top = top.common(wemos_placed).Volume
     inter_btn1_bot  = bottom.common(btn_rst).Volume
     inter_btn2_bot  = bottom.common(btn_boot).Volume
+    inter_btn1_top  = top.common(btn_rst).Volume
+    inter_btn2_top  = top.common(btn_boot).Volume
 
     print(f"3D Interference -> Wemos/Bot: {inter_wemos_bot:.3f} mm3 | Wemos/Top: {inter_wemos_top:.3f} mm3")
-    print(f"3D Interference -> RST_Rod/Bot: {inter_btn1_bot:.3f} mm3 | BOOT_Rod/Bot: {inter_btn2_bot:.3f} mm3")
+    print(f"3D Interference -> RST_Rod/Bot: {inter_btn1_bot:.3f} mm3 | RST_Rod/Top: {inter_btn1_top:.3f} mm3")
+    print(f"3D Interference -> BOOT_Rod/Bot: {inter_btn2_bot:.3f} mm3 | BOOT_Rod/Top: {inter_btn2_top:.3f} mm3")
     FreeCAD.closeDocument(doc.Name)
 
 
