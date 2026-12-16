@@ -1,0 +1,88 @@
+name: Release Dual-MCU Firmware
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-p4:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ESP32-P4 release binary
+        run: |
+          cd firmware/p4
+          idf.py set-target esp32p4
+          idf.py build
+          mkdir -p ../../release-artifacts
+          cp build/synthctrl_p4.bin ../../release-artifacts/synthctrl-p4-app.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: p4-bin
+          path: release-artifacts/synthctrl-p4-app.bin
+
+  build-c6:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build ESP32-C6 release binary
+        run: |
+          cd firmware/c6
+          idf.py set-target esp32c6
+          idf.py build
+          mkdir -p ../../release-artifacts
+          cp build/synthctrl_c6.bin ../../release-artifacts/synthctrl-c6-app.bin
+      - uses: actions/upload-artifact@v4
+        with:
+          name: c6-bin
+          path: release-artifacts/synthctrl-c6-app.bin
+
+  publish:
+    needs: [ build-p4, build-c6 ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-artifacts
+          merge-multiple: true
+      - name: Generate OTA manifest.json with SHA-256 checksums
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          P4_SHA=$(sha256sum release-artifacts/synthctrl-p4-app.bin | awk '{print $1}')
+          C6_SHA=$(sha256sum release-artifacts/synthctrl-c6-app.bin | awk '{print $1}')
+          P4_SIZE=$(stat -c%s release-artifacts/synthctrl-p4-app.bin)
+          C6_SIZE=$(stat -c%s release-artifacts/synthctrl-c6-app.bin)
+          cat > release-artifacts/manifest.json <<EOF
+          {
+            "version": "${TAG#v}",
+            "tag": "${TAG}",
+            "protocolVersion": 1,
+            "p4": {
+              "file": "synthctrl-p4-app.bin",
+              "size": ${P4_SIZE},
+              "sha256": "${P4_SHA}"
+            },
+            "c6": {
+              "file": "synthctrl-c6-app.bin",
+              "size": ${C6_SIZE},
+              "sha256": "${C6_SHA}"
+            }
+          }
+          EOF
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release-artifacts/synthctrl-p4-app.bin
+            release-artifacts/synthctrl-c6-app.bin
+            release-artifacts/manifest.json

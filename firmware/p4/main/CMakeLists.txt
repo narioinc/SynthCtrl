@@ -1,0 +1,14 @@
+idf_component_register(
+    SRCS
+        "main.c"
+        "seq_engine.c"
+        "usb_midi_host.c"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        common
+        esp_driver_gptimer
+        esp_timer
+        app_update
+        espressif__usb
+)

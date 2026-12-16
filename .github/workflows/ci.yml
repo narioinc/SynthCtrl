@@ -1,0 +1,62 @@
+name: SynthCtrl CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  host-tests:
+    name: Common C Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build & run protocol/model/ringbuf tests
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/common/include \
+            firmware/common/src/sc_protocol.c \
+            firmware/common/src/sc_presets_default.c \
+            firmware/common/tests/test_common.c \
+            -o /tmp/test_common
+          /tmp/test_common
+
+  build-p4:
+    name: Build ESP32-P4 Firmware
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build P4 (esp32p4)
+        run: |
+          cd firmware/p4
+          idf.py set-target esp32p4
+          idf.py build
+
+  build-c6:
+    name: Build ESP32-C6 Firmware
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v6.1.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build C6 (esp32c6)
+        run: |
+          cd firmware/c6
+          idf.py set-target esp32c6
+          idf.py build
+
+  build-docs:
+    name: Build Docusaurus Site
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: docs
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install
+      - run: npm run build

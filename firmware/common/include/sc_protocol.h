@@ -1,0 +1,118 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#define SC_PROTO_MAGIC_0       0x53u /* 'S' */
+#define SC_PROTO_MAGIC_1       0x43u /* 'C' */
+#define SC_PROTO_HEADER_SIZE   8u
+#define SC_PROTO_CRC_SIZE      2u
+#define SC_PROTO_MAX_PAYLOAD   1024u
+#define SC_PROTO_MAX_FRAME     (SC_PROTO_HEADER_SIZE + SC_PROTO_MAX_PAYLOAD + SC_PROTO_CRC_SIZE)
+
+typedef enum {
+    /* System & Handshake (0x01 - 0x0F) */
+    SC_MSG_HELLO           = 0x01,
+    SC_MSG_HELLO_ACK       = 0x02,
+    SC_MSG_HEARTBEAT       = 0x03,
+    SC_MSG_STATUS_SNAPSHOT = 0x04,
+
+    /* Real-Time Live MIDI (0x10 - 0x2F) */
+    SC_MSG_LIVE_MIDI       = 0x10, /* 4-byte USB-MIDI event packet(s) */
+    SC_MSG_BLE_MIDI_RX     = 0x11,
+
+    /* Transport & Clock (0x30 - 0x4F) */
+    SC_MSG_TRANSPORT_PLAY  = 0x30,
+    SC_MSG_TRANSPORT_STOP  = 0x31,
+    SC_MSG_TRANSPORT_CONT  = 0x32,
+    SC_MSG_RECORD_ARM      = 0x33,
+    SC_MSG_SET_BPM         = 0x34, /* uint16_t bpm_x10 */
+    SC_MSG_TAP_TEMPO       = 0x35,
+    SC_MSG_PLAYHEAD_TICK   = 0x36, /* bar, step, tick, bpm_x10, playing */
+
+    /* Sequencer Mutations (0x50 - 0x7F) */
+    SC_MSG_TRACK_CONFIG    = 0x50,
+    SC_MSG_NOTE_UPSERT     = 0x51,
+    SC_MSG_NOTE_DELETE     = 0x52,
+    SC_MSG_CC_POINT_SET    = 0x53,
+    SC_MSG_PATTERN_SELECT  = 0x54,
+    SC_MSG_PATTERN_CLEAR   = 0x55,
+    SC_MSG_MUTE_SOLO       = 0x56,
+    SC_MSG_EUCLIDEAN_GEN   = 0x57,
+
+    /* Projects & 8-Slot Presets (0x80 - 0x9F) */
+    SC_MSG_PRESET_GET      = 0x80,
+    SC_MSG_PRESET_SET      = 0x81,
+    SC_MSG_PRESET_RESET    = 0x82,
+    SC_MSG_PROJECT_SAVE    = 0x83,
+    SC_MSG_PROJECT_LOAD    = 0x84,
+
+    /* P4 OTA Streaming (0xA0 - 0xAF) */
+    SC_MSG_OTA_BEGIN       = 0xA0,
+    SC_MSG_OTA_CHUNK       = 0xA1,
+    SC_MSG_OTA_ACK         = 0xA2,
+    SC_MSG_OTA_END_VERIFY  = 0xA3,
+    SC_MSG_OTA_REBOOT      = 0xA4,
+} sc_msg_type_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  magic[2];
+    uint8_t  version;
+    uint8_t  type;
+    uint16_t seq_id;
+    uint16_t payload_len;
+} sc_frame_header_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t  cin_cable; /* USB-MIDI cable (high nibble) | CIN (low nibble) */
+    uint8_t  midi[3];   /* status, data1, data2 */
+} sc_usb_midi_pkt_t;
+
+typedef struct __attribute__((packed)) {
+    uint32_t tick;
+    uint16_t bpm_x10;
+    uint8_t  pattern_idx;
+    uint8_t  playing;
+    uint8_t  recording;
+    uint8_t  usb_connected;
+    uint8_t  active_preset_slot;
+    uint8_t  reserved;
+} sc_playhead_status_t;
+
+/** Compute CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). */
+uint16_t sc_crc16(const uint8_t *data, size_t len);
+
+/**
+ * Encode a SynthCtrl protocol frame into out_buf.
+ * Returns total encoded length on success, or 0 on error.
+ */
+size_t sc_proto_encode(uint8_t *out_buf, size_t out_cap,
+                       sc_msg_type_t type, uint16_t seq_id,
+                       const void *payload, uint16_t payload_len);
+
+/**
+ * Validate and decode a complete SynthCtrl protocol frame.
+ * Sets *out_hdr and *out_payload (pointing inside frame_buf).
+ */
+bool sc_proto_decode(const uint8_t *frame_buf, size_t frame_len,
+                     sc_frame_header_t *out_hdr,
+                     const uint8_t **out_payload);
+
+/** Helper to construct a 3-byte Channel Voice USB-MIDI packet (zero-alloc). */
+static inline sc_usb_midi_pkt_t sc_midi_make_3b(uint8_t cable, uint8_t status, uint8_t d1, uint8_t d2) {
+    uint8_t cin = (status >> 4) & 0x0Fu;
+    sc_usb_midi_pkt_t p = {
+        .cin_cable = (uint8_t)(((cable & 0x0Fu) << 4) | cin),
+        .midi = { status, d1, d2 },
+    };
+    return p;
+}
+
+#ifdef __cplusplus
+}
+#endif
