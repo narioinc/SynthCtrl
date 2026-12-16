@@ -34,7 +34,7 @@
 
   <!-- ESP32-C6 Node -->
   <rect x="276" y="48" width="210" height="284" rx="12" fill="#1b1430" stroke="#a855f7" stroke-width="1.8"/>
-  <text x="294" y="78" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#f8fafc">ESP32-C6 (4MB)</text>
+  <text x="294" y="78" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#f8fafc">ESP32-C6FH8 (8MB)</text>
   <text x="294" y="96" font-family="ui-monospace, monospace" font-size="10" fill="#c084fc">Wi-Fi 6 · BLE 5 · LittleFS</text>
   <line x1="294" y1="110" x2="468" y2="110" stroke="#3b2660"/>
   <rect x="294" y="124" width="174" height="34" rx="6" fill="#120d21" stroke="#6d28d9"/>

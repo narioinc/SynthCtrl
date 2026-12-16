@@ -64,28 +64,34 @@
     <text x="2" y="130" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="19" font-weight="500" fill="#94a3b8">Dual-MCU USB MIDI Sequencer — Zero Desktop Software</text>
 
     <!-- Feature Pills -->
-    <g transform="translate(0, 156)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">
-      <rect x="0" y="0" width="142" height="28" rx="6" fill="#0f293a" stroke="#22d3ee" stroke-opacity="0.45"/>
+    <g transform="translate(0, 150)" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11.5" font-weight="600">
+      <!-- Row 1 -->
+      <rect x="0" y="0" width="136" height="27" rx="6" fill="#0f293a" stroke="#22d3ee" stroke-opacity="0.45"/>
       <text x="14" y="18" fill="#67e8f9">8 TRACKS / CH</text>
 
-      <rect x="152" y="0" width="150" height="28" rx="6" fill="#271a3a" stroke="#a855f7" stroke-opacity="0.5"/>
-      <text x="166" y="18" fill="#d8b4fe">PIANO ROLL + 8x8</text>
+      <rect x="146" y="0" width="154" height="27" rx="6" fill="#271a3a" stroke="#a855f7" stroke-opacity="0.5"/>
+      <text x="160" y="18" fill="#d8b4fe">PIANO ROLL + 8×8</text>
 
-      <rect x="312" y="0" width="146" height="28" rx="6" fill="#2d1e12" stroke="#f59e0b" stroke-opacity="0.5"/>
-      <text x="326" y="18" fill="#fcd34d">480 PPQN TIMING</text>
+      <rect x="310" y="0" width="148" height="27" rx="6" fill="#2d1e12" stroke="#f59e0b" stroke-opacity="0.5"/>
+      <text x="324" y="18" fill="#fcd34d">480 PPQN TIMING</text>
 
-      <rect x="0" y="38" width="186" height="28" rx="6" fill="#172536" stroke="#38bdf8" stroke-opacity="0.45"/>
-      <text x="14" y="56" fill="#bae6fd">M-VAVE FM-1 SLOOP</text>
+      <!-- Row 2 -->
+      <rect x="0" y="35" width="332" height="27" rx="6" fill="#172536" stroke="#38bdf8" stroke-opacity="0.5"/>
+      <text x="14" y="53" fill="#bae6fd">BUILT-IN: M-VAVE FM-1 SLOOP &amp; JIANT</text>
 
-      <rect x="196" y="38" width="136" height="28" rx="6" fill="#2a1628" stroke="#ec4899" stroke-opacity="0.5"/>
-      <text x="210" y="56" fill="#f9a8d4">JIANT + 6 SLOTS</text>
+      <rect x="342" y="35" width="116" height="27" rx="6" fill="#122823" stroke="#10b981" stroke-opacity="0.5"/>
+      <text x="358" y="53" fill="#6ee7b7">GITHUB OTA</text>
 
-      <rect x="342" y="38" width="116" height="28" rx="6" fill="#122823" stroke="#10b981" stroke-opacity="0.5"/>
-      <text x="356" y="56" fill="#6ee7b7">GITHUB OTA</text>
+      <!-- Row 3 -->
+      <rect x="0" y="70" width="290" height="27" rx="6" fill="#2a1628" stroke="#ec4899" stroke-opacity="0.5"/>
+      <text x="14" y="88" fill="#f9a8d4">+6 USER SYNTH SLOTS (8 PRESETS)</text>
+
+      <rect x="300" y="70" width="158" height="27" rx="6" fill="#182238" stroke="#64748b" stroke-opacity="0.6"/>
+      <text x="314" y="88" fill="#cbd5e1">USB HOST + BLE</text>
     </g>
 
     <!-- Hardware Architecture Cards -->
-    <g transform="translate(0, 260)">
+    <g transform="translate(0, 276)">
       <text x="0" y="0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="700" fill="#64748b" letter-spacing="1.5">WAVESHARE ESP32-P4-WIFI6-DEV-KIT</text>
 
       <!-- ESP32-P4 Chip Card -->
@@ -335,35 +341,35 @@
       <rect x="248" y="0" width="376" height="232" rx="8" fill="#090f1d" stroke="#1e293b"/>
       <text x="262" y="20" font-family="ui-monospace, monospace" font-size="10" font-weight="700" fill="#94a3b8">FM-1 MACRO KNOBS &amp; CC AUTOMATION</text>
 
-      <!-- 4 Vector Rotary Knobs -->
+      <!-- 4 Vector Rotary Knobs (Exact Concentric Arcs r=22 around 28,28) -->
       <g transform="translate(274, 40)">
-        <!-- Knob 1 -->
+        <!-- Knob 1: 75% (-22.5 deg, sweep 202.5 deg -> large-arc=1) -->
         <circle cx="28" cy="28" r="22" fill="#111c30" stroke="#334155" stroke-width="2"/>
-        <path d="M 12 43 A 22 22 0 1 1 46 39" fill="none" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round"/>
-        <line x1="28" y1="28" x2="41" y2="18" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M 12.44 43.56 A 22 22 0 1 1 48.33 19.58" fill="none" stroke="#22d3ee" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="28" y1="28" x2="42.78" y2="21.88" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
         <text x="6" y="66" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">CC16 CUT</text>
 
-        <!-- Knob 2 -->
+        <!-- Knob 2: 60% (-63 deg, sweep 162 deg -> large-arc=0) -->
         <g transform="translate(86, 0)">
           <circle cx="28" cy="28" r="22" fill="#111c30" stroke="#334155" stroke-width="2"/>
-          <path d="M 12 43 A 22 22 0 1 1 36 8" fill="none" stroke="#a855f7" stroke-width="3.5" stroke-linecap="round"/>
-          <line x1="28" y1="28" x2="34" y2="12" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M 12.44 43.56 A 22 22 0 0 1 37.99 8.40" fill="none" stroke="#a855f7" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="28" y1="28" x2="35.26" y2="13.74" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
           <text x="6" y="66" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">CC17 FM</text>
         </g>
 
-        <!-- Knob 3 -->
+        <!-- Knob 3: 83% (0 deg, sweep 225 deg -> large-arc=1) -->
         <g transform="translate(172, 0)">
           <circle cx="28" cy="28" r="22" fill="#111c30" stroke="#334155" stroke-width="2"/>
-          <path d="M 12 43 A 22 22 0 1 1 48 28" fill="none" stroke="#f59e0b" stroke-width="3.5" stroke-linecap="round"/>
-          <line x1="28" y1="28" x2="44" y2="28" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M 12.44 43.56 A 22 22 0 1 1 50.00 28.00" fill="none" stroke="#f59e0b" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="28" y1="28" x2="44.00" y2="28.00" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
           <text x="4" y="66" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">CC94 DLY</text>
         </g>
 
-        <!-- Knob 4 -->
+        <!-- Knob 4: 50% (-90 deg, sweep 135 deg -> large-arc=0) -->
         <g transform="translate(258, 0)">
           <circle cx="28" cy="28" r="22" fill="#111c30" stroke="#334155" stroke-width="2"/>
-          <path d="M 12 43 A 22 22 0 0 1 28 6" fill="none" stroke="#ec4899" stroke-width="3.5" stroke-linecap="round"/>
-          <line x1="28" y1="28" x2="28" y2="11" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
+          <path d="M 12.44 43.56 A 22 22 0 0 1 28.00 6.00" fill="none" stroke="#ec4899" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="28" y1="28" x2="28.00" y2="12.00" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"/>
           <text x="6" y="66" font-family="ui-monospace, monospace" font-size="9" fill="#94a3b8">CC00 BNK</text>
         </g>
       </g>
