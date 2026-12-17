@@ -30,7 +30,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build P4 (esp32p4)
+        shell: bash
         run: |
+          source "${IDF_PATH:-/opt/esp/idf}/export.sh"
           cd firmware/p4
           idf.py set-target esp32p4
           idf.py build
@@ -43,7 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build C6 (esp32c6)
+        shell: bash
         run: |
+          source "${IDF_PATH:-/opt/esp/idf}/export.sh"
           cd firmware/c6
           idf.py set-target esp32c6
           idf.py build
