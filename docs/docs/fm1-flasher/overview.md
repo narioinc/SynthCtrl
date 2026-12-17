@@ -63,9 +63,10 @@ Check the status bar at the top of the FM-1 Hub:
 ### 3. (Recommended) Back Up First
 If you are in `m-bootloader` MIDI mode and haven't backed up yet, click **Backup Flash to SD** before flashing. See [Full Flash Backup & Troubleshooting](./backup-troubleshooting).
 
-### 4. Download & Flash (or Upload Local `.fwsc`)
+### 4. Download & Flash, Upload Local `.fwsc`, or Re-Flash Offline from MicroSD
 - **From The Firmware Hub:** Use the search box, category dropdown, and sort menu (*Most Installed*, *Most Stars*, *Newest*), then click **Download & Flash** on any firmware card.
 - **From a local file:** Click **Save & Flash Local `.fwsc`** and pick a `.fwsc` package from your device.
+- **Offline from MicroSD (no internet needed):** Click any saved cyan **`⚡ *.fwsc`** button in the **Saved on SD (`/sdcard/fm1/`)** bar. SynthCtrl reads the file straight off the ESP32-P4 MicroSD card (`SC_MSG_SD_READ_*`), re-validates its `AC791N` header, and flashes it directly without re-downloading or rewriting to SD. *(You can also copy `.fwsc` files directly into `/sdcard/fm1/` using a PC card reader.)*
 
 ### 5. What Happens During Flashing
 Playback is automatically stopped, and SynthCtrl runs these checks before touching the FM-1:

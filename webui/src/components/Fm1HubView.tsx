@@ -144,7 +144,7 @@ export function Fm1HubView({
       });
   }, [catalog, query, kindFilter, sortBy]);
 
-  const runFlash = async (label: string, filename: string, bytes: Uint8Array, expectedSha?: string) => {
+  const runFlash = async (label: string, filename: string, bytes: Uint8Array, expectedSha?: string, alreadyOnSd = false) => {
     if (!sdPresent) {
       setErrorMsg('MicroSD card required! Insert a FAT32 MicroSD card into the ESP32-P4 slot before downloading or flashing firmware images.');
       return;
@@ -153,7 +153,11 @@ export function Fm1HubView({
       setErrorMsg('Connect to SynthCtrl with an M-VAVE FM-1 plugged into the ESP32-P4 USB Host port to flash.');
       return;
     }
-    if (!window.confirm(`Save "${label}" to /sdcard/fm1/ and flash to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`)) {
+    const promptMsg = alreadyOnSd
+      ? `Flash "${label}" directly from /sdcard/fm1/ to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`
+      : `Save "${label}" to /sdcard/fm1/ and flash to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`;
+    if (!window.confirm(promptMsg)) {
+      setFlashPhase(null);
       return;
     }
     setErrorMsg(null);
@@ -167,9 +171,11 @@ export function Fm1HubView({
       }
       setFlashPhase('Validating .fwsc header (AC791N)...');
       const pkg = new FwscPackage(bytes);
-      setFlashPhase(`Saving ${filename} to MicroSD (/sdcard/fm1/)...`);
-      await transport.saveFileToSd(filename, bytes, (pct) => setFlashPct(pct));
-      transport.send(SC_MSG.SD_LIST_REQ);
+      if (!alreadyOnSd) {
+        setFlashPhase(`Saving ${filename} to MicroSD (/sdcard/fm1/)...`);
+        await transport.saveFileToSd(filename, bytes, (pct) => setFlashPct(pct));
+        transport.send(SC_MSG.SD_LIST_REQ);
+      }
 
       const newId = await session.flashPackage(
         pkg,
@@ -186,6 +192,23 @@ export function Fm1HubView({
     } catch (e) {
       setFlashPhase(null);
       setErrorMsg(`Flash failed: ${(e as Error).message}`);
+    }
+  };
+
+  const flashFromSd = async (filename: string) => {
+    if (!sdPresent || !transport || !wsConnected || busy) return;
+    setErrorMsg(null);
+    setFlashPhase(`Reading ${filename} from MicroSD...`);
+    setFlashPct(0);
+    try {
+      const bytes = await transport.readFileFromSd(filename, (n) => {
+        setFlashPhase(`Reading ${filename} from MicroSD (${Math.round(n / 1024)} KB)...`);
+        setFlashPct(Math.min(95, Math.round((n / (650 * 1024)) * 100)));
+      });
+      await runFlash(filename, filename, bytes, undefined, true);
+    } catch (e) {
+      setFlashPhase(null);
+      setErrorMsg(`SD read failed: ${(e as Error).message}`);
     }
   };
 
@@ -332,10 +355,23 @@ export function Fm1HubView({
 
         {sdPresent && sdFiles.length > 0 && (
           <div style="padding:8px 10px;margin-bottom:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border);font-size:11px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-            <span style="color:var(--muted);font-weight:700">Saved on SD (/sdcard/fm1/):</span>
-            {sdFiles.map((fn) => (
-              <span key={fn} class="pill" style="font-size:10px">{fn}</span>
-            ))}
+            <span style="color:var(--muted);font-weight:700">Saved on SD (/sdcard/fm1/) — click .fwsc to flash offline:</span>
+            {sdFiles.map((fn) =>
+              fn.endsWith('.fwsc') ? (
+                <button
+                  key={fn}
+                  class="btn"
+                  style="font-size:10px;padding:3px 8px;border-color:var(--cyan);color:var(--cyan)"
+                  disabled={!wsConnected || busy}
+                  title={`Flash ${fn} directly from MicroSD (no internet needed)`}
+                  onClick={() => flashFromSd(fn)}
+                >
+                  ⚡ {fn}
+                </button>
+              ) : (
+                <span key={fn} class="pill" style="font-size:10px">{fn}</span>
+              )
+            )}
           </div>
         )}
 

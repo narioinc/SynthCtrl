@@ -37,6 +37,9 @@ export const SC_MSG = {
   SD_WRITE_END: 0x87,
   SD_LIST_REQ: 0x88,
   SD_LIST_RESP: 0x89,
+  SD_READ_REQ: 0x8a,
+  SD_READ_NEXT: 0x8b,
+  SD_READ_DATA: 0x8c,
 } as const;
 
 export function crc16(data: Uint8Array, len: number): number {
@@ -110,6 +113,7 @@ export class SynthCtrlTransport {
   public onConnectionChange?: (ok: boolean) => void;
   public onSysExPacket?: (usbMidiPkts: Uint8Array) => void;
   public onSdList?: (files: string[]) => void;
+  private sdReadWaiter: ((chunk: Uint8Array) => void) | null = null;
 
   connect(): void {
     if (typeof window === 'undefined') return;
@@ -147,6 +151,10 @@ export class SynthCtrlTransport {
           const text = new TextDecoder().decode(payload);
           const files = text.split('\n').map((s) => s.trim()).filter(Boolean);
           this.onSdList?.(files);
+        } else if (type === SC_MSG.SD_READ_DATA) {
+          const w = this.sdReadWaiter;
+          this.sdReadWaiter = null;
+          if (w) w(new Uint8Array(payload));
         }
       };
     } catch {
@@ -212,6 +220,50 @@ export class SynthCtrlTransport {
     }
     this.send(SC_MSG.SD_WRITE_END);
     if (onProgress) onProgress(100);
+  }
+
+  /** Read a previously saved file from /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */
+  async readFileFromSd(filename: string, onProgress?: (bytesRead: number) => void): Promise<Uint8Array> {
+    if (!this.connected) throw new Error('Not connected to SynthCtrl');
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+    const nameBytes = new TextEncoder().encode(safeName + '\0');
+
+    const waitChunk = (): Promise<Uint8Array> =>
+      new Promise((resolve, reject) => {
+        const timer = window.setTimeout(() => {
+          this.sdReadWaiter = null;
+          reject(new Error(`Timed out reading ${safeName} from MicroSD`));
+        }, 3000);
+        this.sdReadWaiter = (chunk) => {
+          window.clearTimeout(timer);
+          resolve(chunk);
+        };
+      });
+
+    const chunks: Uint8Array[] = [];
+    let total = 0;
+    let p = waitChunk();
+    this.send(SC_MSG.SD_READ_REQ, nameBytes);
+
+    for (;;) {
+      const chunk = await p;
+      if (chunk.length === 0) break;
+      chunks.push(chunk);
+      total += chunk.length;
+      if (onProgress) onProgress(total);
+      if (total > 2 * 1024 * 1024) throw new Error('SD file exceeds 2 MB limit');
+      p = waitChunk();
+      this.send(SC_MSG.SD_READ_NEXT);
+    }
+
+    if (total === 0) throw new Error(`File "${safeName}" could not be read from MicroSD`);
+    const out = new Uint8Array(total);
+    let off = 0;
+    for (const c of chunks) {
+      out.set(c, off);
+      off += c.length;
+    }
+    return out;
   }
 }
 

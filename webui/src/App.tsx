@@ -247,7 +247,14 @@ export function App() {
 
   const applyProjectSnapshot = (snap: any) => {
     if (!snap || !Array.isArray(snap.patterns) || snap.patterns.length === 0) return;
-    const patterns: TrackState[][] = snap.patterns.slice(0, 8);
+    const patterns: TrackState[][] = snap.patterns.slice(0, 8).map((pat: any[]) =>
+      pat.map((tr: any) => ({
+        ...tr,
+        ccLanes: Array.isArray(tr.ccLanes) && tr.ccLanes.length > 0
+          ? tr.ccLanes.slice(0, 4)
+          : tr.ccLane ? [tr.ccLane] : [{ ccNum: 74, interpolate: true, steps: Array.from({ length: 16 }, () => null) }],
+      }))
+    );
     const tracks = patterns[0];
     setState((s) => ({
       ...s,
@@ -326,16 +333,17 @@ export function App() {
     syncTrackNotesToP4(state.activeTrack, nextNotes);
   };
 
-  const handleUpdateCcLane = (lane: CcLaneState, stepIdx?: number, val?: number) => {
-    patchTrack(state.activeTrack, { ccLane: lane });
-    if (stepIdx !== undefined && val !== undefined) {
+  const handleUpdateCcLanes = (lanes: CcLaneState[], changed?: { laneIdx: number; stepIdx: number; val: number }) => {
+    patchTrack(state.activeTrack, { ccLanes: lanes });
+    if (changed && lanes[changed.laneIdx]) {
+      const lane = lanes[changed.laneIdx];
       const buf = new Uint8Array(9);
       const dv = new DataView(buf.buffer);
       buf[0] = state.activeTrack;
-      buf[1] = 0; // lane 0
+      buf[1] = changed.laneIdx & 0x03;
       buf[2] = lane.ccNum & 0x7f;
-      dv.setUint32(3, stepIdx * 120, true);
-      buf[7] = val & 0x7f;
+      dv.setUint32(3, changed.stepIdx * 120, true);
+      buf[7] = changed.val & 0x7f;
       buf[8] = lane.interpolate ? 1 : 0;
       transportRef.current?.send(SC_MSG.CC_POINT_SET, buf);
     }
@@ -553,7 +561,7 @@ export function App() {
                 scaleRoot={state.scaleRoot}
                 scaleName={state.scaleName}
                 onUpdateNotes={updateTrackNotes}
-                onUpdateCcLane={handleUpdateCcLane}
+                onUpdateCcLanes={handleUpdateCcLanes}
                 onDoubleLength={handleDoubleLength}
                 onLiveNote={sendLiveNote}
                 presetCcs={activePreset.ccs}

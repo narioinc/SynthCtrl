@@ -9,7 +9,7 @@ interface PianoRollProps {
   scaleRoot: number;
   scaleName: string;
   onUpdateNotes: (notes: NoteEvent[]) => void;
-  onUpdateCcLane: (lane: CcLaneState, stepIdx?: number, val?: number) => void;
+  onUpdateCcLanes: (lanes: CcLaneState[], changed?: { laneIdx: number; stepIdx: number; val: number }) => void;
   onDoubleLength: () => void;
   onLiveNote: (pitch: number, vel: number, on: boolean) => void;
   presetCcs?: { label: string; ccNum: number }[];
@@ -39,7 +39,7 @@ export function PianoRoll({
   scaleRoot,
   scaleName,
   onUpdateNotes,
-  onUpdateCcLane,
+  onUpdateCcLanes,
   onDoubleLength,
   onLiveNote,
   presetCcs = [],
@@ -51,7 +51,7 @@ export function PianoRoll({
   const [showVelLane, setShowVelLane] = useState(false);
   const [showCcLane, setShowCcLane] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const paintingCcRef = useRef(false);
+  const paintingCcRef = useRef<number | null>(null);
   const paintingVelRef = useRef(false);
 
   const scaleSet = new Set(SCALES[scaleName] ?? SCALES.Chromatic);
@@ -304,15 +304,21 @@ export function PianoRoll({
     onUpdateNotes(track.notes.map((n) => (Math.floor(n.startStep) === step ? { ...n, velocity: vel } : n)));
   };
 
-  const setStepCc = (step: number, ev: PointerEvent) => {
+  const LANE_COLORS = ['var(--cyan)', 'var(--violet)', 'var(--pink)', 'var(--green)'];
+  const DEFAULT_LANE_CCS = [74, 71, 1, 16];
+
+  const setStepCc = (laneIdx: number, step: number, ev: PointerEvent) => {
+    const lane = track.ccLanes[laneIdx];
+    if (!lane) return;
     const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
     const rel = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / Math.max(1, r.height)));
     const nv = Math.round(rel * 127);
     const len = Math.max(1, Math.min(64, track.lengthSteps));
-    const next = [...track.ccLane.steps];
-    while (next.length < len) next.push(null);
-    next[step] = nv;
-    onUpdateCcLane({ ...track.ccLane, steps: next }, step, nv);
+    const steps = [...lane.steps];
+    while (steps.length < len) steps.push(null);
+    steps[step] = nv;
+    const nextLanes = track.ccLanes.map((l, i) => (i === laneIdx ? { ...l, steps } : l));
+    onUpdateCcLanes(nextLanes, { laneIdx, stepIdx: step, val: nv });
   };
 
   return (
@@ -344,7 +350,7 @@ export function PianoRoll({
           Vel Lane
         </button>
         <button class={`btn ${showCcLane ? 'active' : ''}`} onClick={() => setShowCcLane(!showCcLane)}>
-          CC Lane
+          CC Lanes ({track.ccLanes.length})
         </button>
         <button class="btn" title="Generate random melody in active scale" onClick={randomizeInScale}>
           Rnd Scale
@@ -411,74 +417,124 @@ export function PianoRoll({
 
       {showCcLane && (
         <div
-          style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)"
-          onPointerUp={() => { paintingCcRef.current = false; }}
-          onPointerLeave={() => { paintingCcRef.current = false; }}
+          style="margin-top:10px;display:flex;flex-direction:column;gap:8px"
+          onPointerUp={() => { paintingCcRef.current = null; }}
+          onPointerLeave={() => { paintingCcRef.current = null; }}
         >
-          <div class="toolbar" style="margin-bottom:8px">
-            <span class="pill" style="color:var(--cyan)">CC AUTOMATION / P-LOCK ({track.lengthSteps} STEPS)</span>
-            {presetCcs.length > 0 && (
-              <select
-                class="select"
-                value={track.ccLane.ccNum}
-                onChange={(e) => onUpdateCcLane({ ...track.ccLane, ccNum: Number((e.target as HTMLSelectElement).value) & 0x7f })}
-              >
-                {presetCcs.map((c, i) => (
-                  <option key={`${c.ccNum}-${i}`} value={c.ccNum}>CC {c.ccNum} · {c.label}</option>
-                ))}
-              </select>
-            )}
-            <label style="font-size:12px">
-              CC#
-              <input
-                class="input"
-                type="number"
-                min={0}
-                max={127}
-                value={track.ccLane.ccNum}
-                style="width:54px;margin-left:4px"
-                onInput={(e) => onUpdateCcLane({ ...track.ccLane, ccNum: Number((e.target as HTMLInputElement).value) & 0x7f })}
-              />
-            </label>
-            <button
-              class={`btn ${track.ccLane.interpolate ? 'active' : ''}`}
-              onClick={() => onUpdateCcLane({ ...track.ccLane, interpolate: !track.ccLane.interpolate })}
-            >
-              {track.ccLane.interpolate ? 'Smooth Ramp' : 'Stepped P-Lock'}
-            </button>
-            <button
-              class="btn"
-              onClick={() => onUpdateCcLane({ ...track.ccLane, steps: Array.from({ length: track.lengthSteps }, () => null) })}
-            >
-              Clear Lane
-            </button>
-          </div>
-          <div style="overflow-x:auto">
-            <div style={{ display: 'flex', gap: '3px', height: '68px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
-              {Array.from({ length: track.lengthSteps }, (_, s) => {
-                const v = track.ccLane.steps[s] ?? null;
-                const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
-                return (
-                  <div
-                    key={s}
-                    style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
-                    title={`Step ${s + 1}: ${v !== null ? v : 'empty'} (dbl-click to clear)`}
-                    onPointerDown={(e) => { paintingCcRef.current = true; setStepCc(s, e); }}
-                    onPointerMove={(e) => { if (paintingCcRef.current) setStepCc(s, e); }}
-                    onDblClick={() => {
-                      const next = [...track.ccLane.steps];
-                      next[s] = null;
-                      onUpdateCcLane({ ...track.ccLane, steps: next });
-                    }}
+          {track.ccLanes.map((lane, laneIdx) => {
+            const color = LANE_COLORS[laneIdx % LANE_COLORS.length];
+            return (
+              <div key={laneIdx} style="padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)">
+                <div class="toolbar" style="margin-bottom:8px">
+                  <span class="pill" style={{ color }}>
+                    CC LANE {laneIdx + 1} ({track.lengthSteps} STEPS)
+                  </span>
+                  {presetCcs.length > 0 && (
+                    <select
+                      class="select"
+                      value={lane.ccNum}
+                      onChange={(e) => {
+                        const ccNum = Number((e.target as HTMLSelectElement).value) & 0x7f;
+                        onUpdateCcLanes(track.ccLanes.map((l, i) => (i === laneIdx ? { ...l, ccNum } : l)));
+                      }}
+                    >
+                      {presetCcs.map((c, i) => (
+                        <option key={`${c.ccNum}-${i}`} value={c.ccNum}>CC {c.ccNum} · {c.label}</option>
+                      ))}
+                    </select>
+                  )}
+                  <label style="font-size:12px">
+                    CC#
+                    <input
+                      class="input"
+                      type="number"
+                      min={0}
+                      max={127}
+                      value={lane.ccNum}
+                      style="width:54px;margin-left:4px"
+                      onInput={(e) => {
+                        const ccNum = Number((e.target as HTMLInputElement).value) & 0x7f;
+                        onUpdateCcLanes(track.ccLanes.map((l, i) => (i === laneIdx ? { ...l, ccNum } : l)));
+                      }}
+                    />
+                  </label>
+                  <button
+                    class={`btn ${lane.interpolate ? 'active' : ''}`}
+                    onClick={() =>
+                      onUpdateCcLanes(track.ccLanes.map((l, i) => (i === laneIdx ? { ...l, interpolate: !l.interpolate } : l)))
+                    }
                   >
-                    {v !== null && (
-                      <div style={{ width: '100%', height: `${pct}%`, background: 'var(--cyan)', borderRadius: '2px' }} />
-                    )}
+                    {lane.interpolate ? 'Smooth Ramp' : 'Stepped P-Lock'}
+                  </button>
+                  <button
+                    class="btn"
+                    onClick={() =>
+                      onUpdateCcLanes(
+                        track.ccLanes.map((l, i) =>
+                          i === laneIdx ? { ...l, steps: Array.from({ length: track.lengthSteps }, () => null) } : l
+                        )
+                      )
+                    }
+                  >
+                    Clear
+                  </button>
+                  {track.ccLanes.length > 1 && (
+                    <button
+                      class="btn"
+                      style="margin-left:auto"
+                      title="Remove this CC lane"
+                      onClick={() => onUpdateCcLanes(track.ccLanes.filter((_, i) => i !== laneIdx))}
+                    >
+                      ×
+                    </button>
+                  )}
+                </div>
+                <div style="overflow-x:auto">
+                  <div style={{ display: 'flex', gap: '3px', height: '58px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+                    {Array.from({ length: track.lengthSteps }, (_, s) => {
+                      const v = lane.steps[s] ?? null;
+                      const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
+                      return (
+                        <div
+                          key={s}
+                          style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
+                          title={`Lane ${laneIdx + 1} · Step ${s + 1}: ${v !== null ? v : 'empty'} (dbl-click to clear)`}
+                          onPointerDown={(e) => { paintingCcRef.current = laneIdx; setStepCc(laneIdx, s, e); }}
+                          onPointerMove={(e) => { if (paintingCcRef.current === laneIdx) setStepCc(laneIdx, s, e); }}
+                          onDblClick={() => {
+                            const steps = [...lane.steps];
+                            steps[s] = null;
+                            onUpdateCcLanes(track.ccLanes.map((l, i) => (i === laneIdx ? { ...l, steps } : l)));
+                          }}
+                        >
+                          {v !== null && (
+                            <div style={{ width: '100%', height: `${pct}%`, background: color, borderRadius: '2px' }} />
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
-                );
-              })}
+                </div>
+              </div>
+            );
+          })}
+          {track.ccLanes.length < 4 && (
+            <div>
+              <button
+                class="btn"
+                onClick={() => {
+                  const nextIdx = track.ccLanes.length;
+                  const ccNum = DEFAULT_LANE_CCS[nextIdx] ?? 16;
+                  onUpdateCcLanes([
+                    ...track.ccLanes,
+                    { ccNum, interpolate: nextIdx % 2 === 0, steps: Array.from({ length: track.lengthSteps }, () => null) },
+                  ]);
+                }}
+              >
+                + Add CC Lane ({track.ccLanes.length}/4)
+              </button>
             </div>
-          </div>
+          )}
         </div>
       )}
 

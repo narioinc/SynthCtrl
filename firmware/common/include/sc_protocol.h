@@ -59,6 +59,9 @@ typedef enum {
     SC_MSG_SD_WRITE_END    = 0x87, /* close & flush active SD file */
     SC_MSG_SD_LIST_REQ     = 0x88, /* request newline-separated list of .fwsc files in /sdcard/fm1 */
     SC_MSG_SD_LIST_RESP    = 0x89, /* newline-separated filenames */
+    SC_MSG_SD_READ_REQ     = 0x8A, /* null-terminated filename inside /sdcard/fm1 to open & read */
+    SC_MSG_SD_READ_NEXT    = 0x8B, /* request next chunk of active SD read file */
+    SC_MSG_SD_READ_DATA    = 0x8C, /* 0..960 raw bytes (0 bytes = EOF or open error) */
 
     /* P4 OTA Streaming (0xA0 - 0xAF) */
     SC_MSG_OTA_BEGIN       = 0xA0,

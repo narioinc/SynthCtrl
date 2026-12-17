@@ -21,6 +21,7 @@ static const char *FM1_DIR  = "/sdcard/fm1";
 static _Atomic bool   s_mounted = false;
 static sdmmc_card_t  *s_card = NULL;
 static FILE          *s_active_file = NULL;
+static FILE          *s_read_file = NULL;
 
 void sc_sd_init(void) {
     /* Enable MicroSD VDD switch if wired */
@@ -79,6 +80,40 @@ static void close_active_file(void) {
     }
 }
 
+static void close_read_file(void) {
+    if (s_read_file) {
+        fclose(s_read_file);
+        s_read_file = NULL;
+    }
+}
+
+static size_t sanitize_basename(const uint8_t *payload, uint16_t len, char *out, size_t out_cap) {
+    size_t n = len < out_cap - 1 ? len : out_cap - 1;
+    size_t out_i = 0;
+    for (size_t i = 0; i < n && payload[i] != '\0'; ++i) {
+        char c = (char)payload[i];
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
+            out[out_i++] = c;
+        }
+    }
+    out[out_i] = '\0';
+    return out_i;
+}
+
+static void send_next_read_chunk(void) {
+    uint8_t buf[960];
+    if (!s_read_file) {
+        sc_link_p4_send(SC_MSG_SD_READ_DATA, NULL, 0u);
+        return;
+    }
+    size_t n = fread(buf, 1, sizeof(buf), s_read_file);
+    if (n == 0u) {
+        close_read_file();
+    }
+    sc_link_p4_send(SC_MSG_SD_READ_DATA, n > 0u ? buf : NULL, (uint16_t)n);
+}
+
 bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
     if (!hdr) return false;
     switch ((sc_msg_type_t)hdr->type) {
@@ -88,18 +123,8 @@ bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
                 ESP_LOGW(TAG, "Rejected SD write: no MicroSD card present");
                 return true;
             }
-            /* Sanitize basename (prevent path traversal) */
-            char name[96] = { 0 };
-            size_t n = hdr->payload_len < sizeof(name) - 1 ? hdr->payload_len : sizeof(name) - 1;
-            size_t out_i = 0;
-            for (size_t i = 0; i < n && payload[i] != '\0'; ++i) {
-                char c = (char)payload[i];
-                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-                    (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
-                    name[out_i++] = c;
-                }
-            }
-            if (out_i == 0) return true;
+            char name[96];
+            if (sanitize_basename(payload, hdr->payload_len, name, sizeof(name)) == 0) return true;
             char path[140];
             snprintf(path, sizeof(path), "%s/%s", FM1_DIR, name);
             s_active_file = fopen(path, "wb");
@@ -147,6 +172,34 @@ bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
                 }
             }
             sc_link_p4_send(SC_MSG_SD_LIST_RESP, list_buf, (uint16_t)used);
+            return true;
+        }
+
+        case SC_MSG_SD_READ_REQ: {
+            close_read_file();
+            if (!sc_sd_is_mounted() || !payload || hdr->payload_len == 0) {
+                sc_link_p4_send(SC_MSG_SD_READ_DATA, NULL, 0u);
+                return true;
+            }
+            char name[96];
+            if (sanitize_basename(payload, hdr->payload_len, name, sizeof(name)) == 0) {
+                sc_link_p4_send(SC_MSG_SD_READ_DATA, NULL, 0u);
+                return true;
+            }
+            char path[140];
+            snprintf(path, sizeof(path), "%s/%s", FM1_DIR, name);
+            s_read_file = fopen(path, "rb");
+            if (s_read_file) {
+                ESP_LOGI(TAG, "Streaming FM-1 file from SD: %s", path);
+            } else {
+                ESP_LOGW(TAG, "Could not open %s for reading", path);
+            }
+            send_next_read_chunk();
+            return true;
+        }
+
+        case SC_MSG_SD_READ_NEXT: {
+            send_next_read_chunk();
             return true;
         }
 

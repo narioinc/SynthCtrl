@@ -46,7 +46,7 @@ export interface TrackState {
   bankMsb: number;
   notes: NoteEvent[];
   ccValues: Record<number, number>;
-  ccLane: CcLaneState;
+  ccLanes: CcLaneState[]; // up to 4 simultaneous lanes (matches SC_MAX_CC_LANES)
   lfos: [LfoConfig, LfoConfig];
 }
 
@@ -137,11 +137,13 @@ export function createInitialState(): AppState {
         ]
       : [],
     ccValues: { 0: 0, 1: 0, 7: 100, 10: 64, 16: 64, 17: 64, 18: 64, 19: 64, 20: 64, 21: 64, 22: 64, 23: 64, 74: 64, 91: 32, 94: 0 },
-    ccLane: {
-      ccNum: 74, // Universal Filter Cutoff default (works on any USB-MIDI synth)
-      interpolate: true,
-      steps: Array.from({ length: 16 }, () => null),
-    },
+    ccLanes: [
+      {
+        ccNum: 74, // Universal Filter Cutoff default (works on any USB-MIDI synth)
+        interpolate: true,
+        steps: Array.from({ length: 16 }, () => null),
+      },
+    ],
     lfos: [
       { enabled: false, wave: 1, ccNum: 74, depth: 32, offset: 64, periodTicks: 1920 },
       { enabled: false, wave: 2, ccNum: 1,  depth: 24, offset: 32, periodTicks: 3840 },
@@ -153,7 +155,7 @@ export function createInitialState(): AppState {
       ...t,
       notes: [],
       ccValues: { ...t.ccValues },
-      ccLane: { ...t.ccLane, steps: Array.from({ length: t.lengthSteps }, () => null) },
+      ccLanes: t.ccLanes.map((l) => ({ ...l, steps: Array.from({ length: t.lengthSteps }, () => null) })),
       lfos: [{ ...t.lfos[0] }, { ...t.lfos[1] }],
     }));
 
