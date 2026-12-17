@@ -133,7 +133,9 @@ bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
                     struct dirent *ent;
                     while ((ent = readdir(d)) != NULL) {
                         size_t len = strlen(ent->d_name);
-                        if (len > 5 && strcmp(ent->d_name + len - 5, ".fwsc") == 0) {
+                        bool is_fwsc = (len > 5 && strcmp(ent->d_name + len - 5, ".fwsc") == 0);
+                        bool is_bin  = (len > 4 && strcmp(ent->d_name + len - 4, ".bin") == 0);
+                        if (is_fwsc || is_bin) {
                             if (used + len + 1 < sizeof(list_buf)) {
                                 memcpy(list_buf + used, ent->d_name, len);
                                 used += len;

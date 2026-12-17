@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'preact/hooks';
-import { Fm1SysExSession, FwscPackage, verifySha256 } from '../protocol/fm1Flasher';
+import { Fm1SysExSession, FwscPackage, MbootInfo, verifySha256 } from '../protocol/fm1Flasher';
 import { SC_MSG, SynthCtrlTransport } from '../protocol/scProtocol';
 
 interface HubFirmware {
@@ -60,6 +60,8 @@ export function Fm1HubView({
   const [limit, setLimit] = useState(36);
   const [flashPhase, setFlashPhase] = useState<string | null>(null);
   const [flashPct, setFlashPct] = useState<number>(0);
+  const [mbootInfo, setMbootInfo] = useState<MbootInfo | null>(null);
+  const busy = !!flashPhase && flashPct < 100;
 
   const loadCatalog = async (force = false) => {
     setLoading(true);
@@ -98,6 +100,18 @@ export function Fm1HubView({
       transport?.send(SC_MSG.SD_LIST_REQ);
     }
   }, [wsConnected, sdPresent]);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (wsConnected && session && fm1Identity && fm1Identity.toLowerCase().startsWith('ota-')) {
+      session.probeMbootInfo(600).then((info) => {
+        if (!cancelled) setMbootInfo(info);
+      });
+    } else {
+      setMbootInfo(null);
+    }
+    return () => { cancelled = true; };
+  }, [wsConnected, session, fm1Identity]);
 
   const kinds = useMemo(() => {
     if (!catalog) return ['all'];
@@ -154,13 +168,18 @@ export function Fm1HubView({
       setFlashPhase('Validating .fwsc header (AC791N)...');
       const pkg = new FwscPackage(bytes);
       setFlashPhase(`Saving ${filename} to MicroSD (/sdcard/fm1/)...`);
-      await transport.saveFileToSd(filename, bytes);
+      await transport.saveFileToSd(filename, bytes, (pct) => setFlashPct(pct));
       transport.send(SC_MSG.SD_LIST_REQ);
 
-      const newId = await session.flashPackage(pkg, (phase, pct) => {
-        setFlashPhase(phase);
-        setFlashPct(pct);
-      });
+      const newId = await session.flashPackage(
+        pkg,
+        (phase, pct) => {
+          setFlashPhase(phase);
+          setFlashPct(pct);
+        },
+        mbootInfo !== null
+      );
+      setMbootInfo(null);
       if (newId) onIdentityUpdated(newId);
       setFlashPhase(`Done! Saved to SD & flashed "${label}" (${newId || pkg.product}).`);
       setFlashPct(100);
@@ -192,11 +211,51 @@ export function Fm1HubView({
     }
   };
 
+  const backupToSd = async () => {
+    if (!sdPresent) {
+      setErrorMsg('MicroSD card required! Insert a FAT32 MicroSD card into the ESP32-P4 slot to store flash backups.');
+      return;
+    }
+    if (!session || !transport || !wsConnected) return;
+    setErrorMsg(null);
+    onStopPlayback();
+    try {
+      setFlashPhase('Verifying m-bootloader (cmd 0x12)...');
+      setFlashPct(0);
+      const info = await session.probeMbootInfo(800);
+      setMbootInfo(info);
+      if (!info) {
+        throw new Error('m-bootloader did not answer. Hold PLAY while powering on the FM-1 and select MIDI mode.');
+      }
+      const dump = await session.backupFlash(info, (phase, pct) => {
+        setFlashPhase(phase);
+        setFlashPct(Math.round(pct * 0.75));
+      });
+      const uidTag = info.uniqueIdHex && !/^0+$/.test(info.uniqueIdHex) ? info.uniqueIdHex.slice(-8) : 'dump';
+      const filename = `fm1-backup-${uidTag}.bin`;
+      setFlashPhase(`Saving ${filename} (${Math.round(dump.length / 1024)} KB) to MicroSD...`);
+      await transport.saveFileToSd(filename, dump, (pct) => {
+        setFlashPct(75 + Math.round(pct * 0.25));
+      });
+      transport.send(SC_MSG.SD_LIST_REQ);
+      setFlashPhase(`Backup complete! Saved /sdcard/fm1/${filename} (${Math.round(dump.length / 1024)} KB).`);
+      setFlashPct(100);
+    } catch (e) {
+      setFlashPhase(null);
+      setErrorMsg(`Backup failed: ${(e as Error).message}`);
+    }
+  };
+
   const probeNow = async () => {
     if (!session || !wsConnected) return;
     const id = await session.probeIdentity(1000);
     onIdentityUpdated(id);
-    if (!id) setErrorMsg('No M-VAVE FM-1 answered the SysEx identity probe on USB Host MIDI.');
+    if (id && id.toLowerCase().startsWith('ota-')) {
+      setMbootInfo(await session.probeMbootInfo(600));
+    } else {
+      setMbootInfo(null);
+    }
+    if (!id) setErrorMsg('No M-VAVE FM-1 answered the SysEx identity probe. If using m-bootloader, hold PLAY while powering on and select MIDI mode.');
     else setErrorMsg(null);
   };
 
@@ -211,11 +270,30 @@ export function Fm1HubView({
             <span class={`dot ${fm1Identity ? 'on' : ''}`} />
             {fm1Identity ? `FM-1: ${fm1Identity}` : 'FM-1 NOT DETECTED'}
           </span>
+          {mbootInfo && (
+            <span class="pill" style="color:var(--violet)" title={`Chip key 0x${mbootInfo.chipKey.toString(16)} · JEDEC 0x${mbootInfo.jedecId.toString(16)} · UID ${mbootInfo.uniqueIdHex}`}>
+              m-bootloader {mbootInfo.version} · {Math.round(mbootInfo.capacity / 1024)} KB
+            </span>
+          )}
           <span class="pill" style={{ color: sdPresent ? 'var(--green)' : 'var(--red)' }}>
             <span class={`dot ${sdPresent ? 'on' : ''}`} />
             {sdPresent ? `SD READY (${sdFiles.length} saved)` : 'NO SD CARD'}
           </span>
-          <button class="btn" onClick={probeNow} disabled={!wsConnected}>Re-Probe FM-1</button>
+          <button class="btn" onClick={probeNow} disabled={!wsConnected || busy}>Re-Probe FM-1</button>
+          <button
+            class="btn"
+            onClick={backupToSd}
+            disabled={!wsConnected || !sdPresent || !mbootInfo || busy}
+            title={
+              !mbootInfo
+                ? 'Requires m-bootloader MIDI mode (hold PLAY at power-on → MIDI mode)'
+                : !sdPresent
+                ? 'Insert a MicroSD card to save backup'
+                : 'Read full FM-1 SPI flash to /sdcard/fm1/ via m-bootloader cmd 0x23'
+            }
+          >
+            Backup Flash to SD
+          </button>
           <button class="btn" onClick={() => loadCatalog(true)} disabled={loading}>
             {loading ? 'Loading...' : 'Refresh Catalog'}
           </button>
@@ -236,12 +314,14 @@ export function Fm1HubView({
           </label>
         </div>
 
-        <div style="font-size:11px;color:var(--muted);margin-bottom:10px">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:10px;line-height:1.5">
           Firmware list:{' '}
           <a href={HUB_BASE} target="_blank" rel="noreferrer" style="color:var(--cyan)">
             The Firmware Hub – https://thefirmwarehub.com
           </a>{' '}
           (CC-BY-4.0 · cached up to 24h{catalog?.updated ? ` · updated ${catalog.updated}` : ''}). Flashes directly over SynthCtrl&apos;s USB Host port — no computer or Web MIDI required.
+          <br />
+          <strong>m-bootloader tip:</strong> Hold <code>PLAY</code> while powering on the FM-1 → select <strong>MIDI mode</strong> to flash safely (verifies CRCs before erasing, preserves <code>m-bootloader</code>) or back up full flash to SD. Raw <em>Download mode</em> (<code>REC</code>) is for M-Flasher on PC.
         </div>
 
         {!sdPresent && (
@@ -335,7 +415,7 @@ export function Fm1HubView({
                   <button
                     class="btn active"
                     style={{ flex: 1, opacity: sdPresent ? 1 : 0.45 }}
-                    disabled={!sdPresent || (!!flashPhase && flashPct < 100)}
+                    disabled={!sdPresent || busy}
                     title={sdPresent ? 'Download to SD card and flash to FM-1' : 'Insert a MicroSD card to download and flash'}
                     onClick={() => flashFromHub(fw)}
                   >

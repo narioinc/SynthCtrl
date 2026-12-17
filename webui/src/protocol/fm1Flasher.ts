@@ -9,9 +9,24 @@ import { SynthCtrlTransport } from './scProtocol';
 
 export const FM1_CMD_ACK = 0;
 export const FM1_CMD_IDENTITY = 17;
+export const FM1_CMD_MBOOT_INFO = 0x12;
+export const FM1_CMD_MBOOT_READ = 0x23;
 export const FM1_CMD_READ = 48;
 
 const FM1_KICK = new Uint8Array([0xf0, 0x22, 0x24, 0x35, 0x7f, 0xf7]);
+export const FM1_DOWNLOAD_MODE = new Uint8Array([0xf0, 0x22, 0x24, 0x35, 0x7d, 0xf7]);
+export const FM1_RESTART = new Uint8Array([0xf0, 0x22, 0x24, 0x35, 0x7e, 0xf7]);
+
+export interface MbootInfo {
+  protocol: number;
+  kind: 'bootloader' | 'ram-stage';
+  flags: number;
+  chipKey: number;
+  capacity: number;
+  jedecId: number;
+  uniqueIdHex: string;
+  version: string;
+}
 const FINISH_STAGE1 = 0xe0000000;
 const FINISH_STAGE2 = 0xf0000000;
 const SUCCESS_BYTES = new Uint8Array([0x73, 0x75, 0x63, 0x63, 0x65, 0x73, 0x73, 0x00]); // "success\0"
@@ -124,6 +139,43 @@ export function parseIdentityString(data: Uint8Array): string | null {
 export function isFm1Identity(id: string): boolean {
   const up = id.toUpperCase();
   return up.startsWith('FM-1_') || up.startsWith('FM1_') || up.startsWith('OTA-FM-1_') || up.startsWith('OTA-FM1');
+}
+
+/** Parse m-bootloader command 0x12 response body (SPEC §11.6). */
+export function parseMbootInfo(data: Uint8Array): MbootInfo | null {
+  if (data.length < 29) return null;
+  // Magic "MBOOT"
+  if (data[0] !== 0x4d || data[1] !== 0x42 || data[2] !== 0x4f || data[3] !== 0x4f || data[4] !== 0x54) {
+    return null;
+  }
+  const protocol = data[5];
+  if (protocol !== 1) return null;
+  const kindByte = data[6];
+  if (kindByte !== 1 && kindByte !== 2) return null;
+  const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const flags = data[7];
+  const chipKey = dv.getUint16(8, true);
+  const capacity = dv.getUint32(10, true);
+  const jedecId = dv.getUint32(14, true);
+  let uniqueIdHex = '';
+  for (let i = 18; i < 26; i++) {
+    uniqueIdHex += data[i].toString(16).padStart(2, '0');
+  }
+  let version = '';
+  for (let i = 28; i < data.length && data[i] !== 0; i++) {
+    if (data[i] >= 0x20 && data[i] <= 0x7e) version += String.fromCharCode(data[i]);
+  }
+  if (capacity === 0 || capacity > 16 * 1024 * 1024) return null;
+  return {
+    protocol,
+    kind: kindByte === 2 ? 'ram-stage' : 'bootloader',
+    flags,
+    chipKey,
+    capacity,
+    jedecId,
+    uniqueIdHex,
+    version: version || 'unknown',
+  };
 }
 
 export class FwscPackage {
@@ -243,14 +295,74 @@ export class Fm1SysExSession {
     return id && isFm1Identity(id) ? id : null;
   }
 
+  /** Probe m-bootloader MIDI mode info (command 0x12). Must be verified before issuing 0x23 reads. */
+  async probeMbootInfo(timeoutMs = 600): Promise<MbootInfo | null> {
+    if (!this.transport.connected) return null;
+    this.inbox = [];
+    this.transport.sendSysEx(buildFm1Frame(FM1_CMD_MBOOT_INFO));
+    const reply = await this.recv(timeoutMs);
+    if (!reply) return null;
+    const parsed = parseFm1Frame(reply);
+    if (!parsed || parsed.cmd !== FM1_CMD_MBOOT_INFO) return null;
+    return parseMbootInfo(parsed.data);
+  }
+
+  /** Read entire SPI flash via m-bootloader command 0x23 (requires verified MbootInfo). */
+  async backupFlash(
+    info: MbootInfo,
+    onProgress: (phase: string, pct: number) => void
+  ): Promise<Uint8Array> {
+    if (!this.transport.connected) throw new Error('Not connected to SynthCtrl');
+    const out = new Uint8Array(info.capacity);
+    const chunkSize = 512; // Fits within SC_PROTO_MAX_PAYLOAD (1024 B) & SC_MIDI_RING_CAP (512 pkts)
+    const req = new Uint8Array(8);
+    const reqDv = new DataView(req.buffer);
+
+    for (let addr = 0; addr < info.capacity; addr += chunkSize) {
+      const count = Math.min(chunkSize, info.capacity - addr);
+      req[0] = 0x00; // provider 0: SPI flash
+      reqDv.setUint32(1, addr, true);
+      req[5] = count & 0xff;
+      req[6] = (count >> 8) & 0xff;
+      req[7] = (count >> 16) & 0xff;
+
+      let got = false;
+      for (let attempt = 0; attempt < 3 && !got; attempt++) {
+        this.inbox = [];
+        this.transport.sendSysEx(buildFm1Frame(FM1_CMD_MBOOT_READ, req));
+        const reply = await this.recv(1500);
+        if (!reply) continue;
+        const parsed = parseFm1Frame(reply);
+        if (!parsed || parsed.cmd !== FM1_CMD_MBOOT_READ || parsed.data.length !== 8 + count) continue;
+        const repDv = new DataView(parsed.data.buffer, parsed.data.byteOffset, 8);
+        const repAddr = repDv.getUint32(1, true);
+        const repCnt = parsed.data[5] | (parsed.data[6] << 8) | (parsed.data[7] << 16);
+        if (parsed.data[0] !== 0 || repAddr !== addr || repCnt !== count) continue;
+        out.set(parsed.data.subarray(8, 8 + count), addr);
+        got = true;
+      }
+      if (!got) {
+        throw new Error(`Flash read timed out at 0x${addr.toString(16)}`);
+      }
+      const done = addr + count;
+      const pct = Math.min(99, Math.round((done / info.capacity) * 100));
+      onProgress(`Reading FM-1 flash (${Math.round(done / 1024)} / ${Math.round(info.capacity / 1024)} KB)...`, pct);
+    }
+    onProgress('Flash read complete', 100);
+    return out;
+  }
+
   private async serveStage(
     pkg: FwscPackage,
     finishAddr: number,
     phaseLabel: string,
-    onProgress: (phase: string, pct: number) => void
+    onProgress: (phase: string, pct: number) => void,
+    twoPass = false
   ): Promise<void> {
     const idleTimeout = finishAddr === FINISH_STAGE1 ? 10000 : 20000;
     let maxAddr = 0;
+    let pass = 1;
+    let pass2Bytes = 0;
 
     for (;;) {
       const msg = await this.recv(idleTimeout);
@@ -279,21 +391,43 @@ export class Fm1SysExSession {
       rep.set(pkg.image.subarray(address, address + nbytes), 8);
       this.transport.sendSysEx(buildFm1Frame(FM1_CMD_READ, rep));
 
-      if (address + nbytes > maxAddr) maxAddr = address + nbytes;
-      const pct = Math.min(99, Math.round((maxAddr / pkg.image.length) * 100));
-      onProgress(phaseLabel, pct);
+      if (twoPass) {
+        // m-bootloader reads flash.bin twice: pass 1 checks CRCs, pass 2 writes & verifies sectors
+        if (pass === 1 && maxAddr > 0x10000 && address + 0x8000 < maxAddr) {
+          pass = 2;
+        }
+        if (pass === 1) {
+          if (address + nbytes > maxAddr) maxAddr = address + nbytes;
+          const pct = Math.min(49, Math.round((maxAddr / pkg.image.length) * 50));
+          onProgress('Verifying package on FM-1 (pass 1/2 — nothing erased yet)...', pct);
+        } else {
+          pass2Bytes += nbytes;
+          const pct = Math.min(99, 50 + Math.round((pass2Bytes / pkg.image.length) * 50));
+          onProgress('Writing & verifying flash on FM-1 (pass 2/2)...', pct);
+        }
+      } else {
+        if (address + nbytes > maxAddr) maxAddr = address + nbytes;
+        const pct = Math.min(99, Math.round((maxAddr / pkg.image.length) * 100));
+        onProgress(phaseLabel, pct);
+      }
     }
   }
 
   async flashPackage(
     pkg: FwscPackage,
-    onProgress: (phase: string, pct: number) => void
+    onProgress: (phase: string, pct: number) => void,
+    knownMboot?: boolean
   ): Promise<string | null> {
     onProgress('Checking FM-1 identity...', 0);
     const curId = await this.probeIdentity(1200);
     if (!curId) throw new Error('M-VAVE FM-1 did not answer identity query over USB Host MIDI');
 
     const alreadyLoader = curId.toLowerCase().startsWith('ota-');
+    let isMboot = Boolean(knownMboot);
+    if (alreadyLoader && knownMboot === undefined) {
+      isMboot = (await this.probeMbootInfo(500)) !== null;
+    }
+
     if (!alreadyLoader) {
       onProgress('Staging OTA loader...', 0);
       this.transport.sendSysEx(FM1_KICK);
@@ -306,15 +440,16 @@ export class Fm1SysExSession {
         const id = await this.probeIdentity(600);
         if (id && id.toLowerCase().startsWith('ota-')) {
           loaderFound = true;
+          isMboot = (await this.probeMbootInfo(400)) !== null;
           break;
         }
       }
       if (!loaderFound) throw new Error('FM-1 OTA loader did not respond after Stage 1');
     }
 
-    onProgress('Writing firmware to FM-1...', 0);
+    onProgress(isMboot ? 'Verifying package on FM-1 (pass 1/2)...' : 'Writing firmware to FM-1...', 0);
     this.transport.sendSysEx(FM1_KICK);
-    await this.serveStage(pkg, FINISH_STAGE2, 'Writing firmware to FM-1', onProgress);
+    await this.serveStage(pkg, FINISH_STAGE2, 'Writing firmware to FM-1', onProgress, isMboot);
 
     onProgress('Rebooting FM-1...', 100);
     for (let i = 0; i < 15; i++) {

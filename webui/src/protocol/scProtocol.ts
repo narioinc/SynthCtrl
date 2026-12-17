@@ -195,17 +195,20 @@ export class SynthCtrlTransport {
     this.send(SC_MSG.LIVE_MIDI, out);
   }
 
-  /** Save a verified .fwsc file to /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */
-  async saveFileToSd(filename: string, bytes: Uint8Array): Promise<void> {
+  /** Save a file (.fwsc or .bin backup) to /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */
+  async saveFileToSd(filename: string, bytes: Uint8Array, onProgress?: (pct: number) => void): Promise<void> {
     const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
     const nameBytes = new TextEncoder().encode(safeName + '\0');
     this.send(SC_MSG.SD_WRITE_BEGIN, nameBytes);
     const chunkSz = 960;
     for (let off = 0; off < bytes.length; off += chunkSz) {
-      this.send(SC_MSG.SD_WRITE_CHUNK, bytes.subarray(off, Math.min(bytes.length, off + chunkSz)));
+      const end = Math.min(bytes.length, off + chunkSz);
+      this.send(SC_MSG.SD_WRITE_CHUNK, bytes.subarray(off, end));
+      if (onProgress) onProgress(Math.min(99, Math.round((end / bytes.length) * 100)));
       await new Promise((r) => setTimeout(r, 4));
     }
     this.send(SC_MSG.SD_WRITE_END);
+    if (onProgress) onProgress(100);
   }
 }
 
