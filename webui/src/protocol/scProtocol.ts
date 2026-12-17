@@ -9,6 +9,7 @@ export const SC_MSG = {
   STATUS_SNAPSHOT: 0x04,
   LIVE_MIDI: 0x10,
   MIDI_PANIC: 0x12,
+  SYSEX_RX: 0x13,
   TRANSPORT_PLAY: 0x30,
   TRANSPORT_STOP: 0x31,
   TRANSPORT_CONT: 0x32,
@@ -28,6 +29,11 @@ export const SC_MSG = {
   PRESET_GET: 0x80,
   PRESET_SET: 0x81,
   PRESET_RESET: 0x82,
+  SD_WRITE_BEGIN: 0x85,
+  SD_WRITE_CHUNK: 0x86,
+  SD_WRITE_END: 0x87,
+  SD_LIST_REQ: 0x88,
+  SD_LIST_RESP: 0x89,
 } as const;
 
 export function crc16(data: Uint8Array, len: number): number {
@@ -75,6 +81,7 @@ export interface PlayheadStatus {
   recording: boolean;
   usbConnected: boolean;
   activePresetSlot: number;
+  sdPresent: boolean;
 }
 
 export function decodePlayhead(payload: Uint8Array): PlayheadStatus | null {
@@ -88,6 +95,7 @@ export function decodePlayhead(payload: Uint8Array): PlayheadStatus | null {
     recording: payload[8] !== 0,
     usbConnected: payload[9] !== 0,
     activePresetSlot: payload[10],
+    sdPresent: payload[11] !== 0,
   };
 }
 
@@ -97,6 +105,8 @@ export class SynthCtrlTransport {
   public connected = false;
   public onStatus?: (st: PlayheadStatus) => void;
   public onConnectionChange?: (ok: boolean) => void;
+  public onSysExPacket?: (usbMidiPkts: Uint8Array) => void;
+  public onSdList?: (files: string[]) => void;
 
   connect(): void {
     if (typeof window === 'undefined') return;
@@ -128,6 +138,12 @@ export class SynthCtrlTransport {
         if (type === SC_MSG.PLAYHEAD_TICK) {
           const st = decodePlayhead(payload);
           if (st) this.onStatus?.(st);
+        } else if (type === SC_MSG.SYSEX_RX) {
+          this.onSysExPacket?.(payload);
+        } else if (type === SC_MSG.SD_LIST_RESP) {
+          const text = new TextDecoder().decode(payload);
+          const files = text.split('\n').map((s) => s.trim()).filter(Boolean);
+          this.onSdList?.(files);
         }
       };
     } catch {
@@ -156,6 +172,40 @@ export class SynthCtrlTransport {
   sendLiveCC(ch: number, cc: number, val: number): void {
     const status = 0xb0 | (ch & 0x0f);
     this.send(SC_MSG.LIVE_MIDI, makeUsbMidi3B(status, cc, val));
+  }
+
+  /** Encode a complete F0..F7 SysEx message into 4-byte USB-MIDI 1.0 packets and transmit to P4. */
+  sendSysEx(sysex: Uint8Array): void {
+    const n = sysex.length;
+    if (n < 2) return;
+    const out = new Uint8Array(Math.ceil(n / 3) * 4);
+    const body = Math.floor((n - 1) / 3) * 3;
+    let o = 0;
+    for (let i = 0; i < body; i += 3) {
+      out[o++] = 0x04; // CIN: SysEx start/continue (3 bytes)
+      out[o++] = sysex[i];
+      out[o++] = sysex[i + 1];
+      out[o++] = sysex[i + 2];
+    }
+    const left = n - body;
+    out[o++] = 0x04 + left; // CIN 5 (1 byte), 6 (2 bytes), 7 (3 bytes)
+    for (let k = 0; k < left; k++) {
+      out[o++] = sysex[body + k];
+    }
+    this.send(SC_MSG.LIVE_MIDI, out);
+  }
+
+  /** Save a verified .fwsc file to /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */
+  async saveFileToSd(filename: string, bytes: Uint8Array): Promise<void> {
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+    const nameBytes = new TextEncoder().encode(safeName + '\0');
+    this.send(SC_MSG.SD_WRITE_BEGIN, nameBytes);
+    const chunkSz = 960;
+    for (let off = 0; off < bytes.length; off += chunkSz) {
+      this.send(SC_MSG.SD_WRITE_CHUNK, bytes.subarray(off, Math.min(bytes.length, off + chunkSz)));
+      await new Promise((r) => setTimeout(r, 4));
+    }
+    this.send(SC_MSG.SD_WRITE_END);
   }
 }
 

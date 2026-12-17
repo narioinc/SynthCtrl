@@ -13,6 +13,7 @@ static const char *TAG = "sc_seq";
 
 static sc_midi_ring_t   *s_tx_ring = NULL;
 static sc_midi_ring_t   *s_rx_ring = NULL;
+static sc_midi_ring_t   *s_sysex_rx_ring = NULL;
 static TaskHandle_t      s_rt_task = NULL;
 static gptimer_handle_t  s_gptimer = NULL;
 static sc_sequencer_t    s_seq;
@@ -41,6 +42,14 @@ static void drain_usb_midi_rx(void) {
     if (!s_rx_ring) return;
     sc_usb_midi_pkt_t pkt;
     while (sc_midi_ring_pop(s_rx_ring, &pkt)) {
+        uint8_t cin = pkt.cin_cable & 0x0Fu;
+        /* Forward USB-MIDI SysEx packets (CIN 4, 5, 6, 7) to Core 0 SDIO bridge for FM-1 Hub */
+        if (cin >= 0x04u && cin <= 0x07u) {
+            if (s_sysex_rx_ring) {
+                sc_midi_ring_push(s_sysex_rx_ring, pkt);
+            }
+            continue;
+        }
         uint8_t status = pkt.midi[0];
         if (status == 0xFAu && s_seq.clock_source != SC_CLOCK_INTERNAL) {
             sc_sequencer_play(&s_seq, s_tx_ring);
@@ -67,9 +76,10 @@ static void seq_rt_task(void *arg) {
     }
 }
 
-void sc_seq_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring) {
+void sc_seq_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring, sc_midi_ring_t *sysex_rx_ring) {
     s_tx_ring = tx_ring;
     s_rx_ring = rx_ring;
+    s_sysex_rx_ring = sysex_rx_ring;
     sc_sequencer_init(&s_seq);
 
     /* Pin real-time sequencer loop exclusively to Core 1 at priority 22 */

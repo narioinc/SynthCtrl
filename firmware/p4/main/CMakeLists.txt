@@ -6,6 +6,7 @@ idf_component_register(
         "project_store.c"
         "link_sdio_host.c"
         "ota_receiver.c"
+        "sd_storage.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -14,6 +15,7 @@ idf_component_register(
         esp_driver_gpio
         esp_driver_sdmmc
         sdmmc
+        fatfs
         espressif__esp_serial_slave_link
         esp_timer
         nvs_flash

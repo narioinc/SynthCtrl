@@ -595,7 +595,7 @@ sc_playhead_status_t sc_sequencer_get_status(const sc_sequencer_t *seq, bool usb
         .recording          = seq->recording,
         .usb_connected      = usb_connected ? 1u : 0u,
         .active_preset_slot = seq->active_preset_slot,
-        .reserved           = 0u,
+        .sd_present         = 0u,
     };
     return st;
 }

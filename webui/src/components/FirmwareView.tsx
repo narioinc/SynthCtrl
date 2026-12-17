@@ -16,7 +16,7 @@ interface GithubRelease {
   assets: Array<{ name: string; browser_download_url: string; size: number }>;
 }
 
-export function FirmwareView() {
+export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
   const [info, setInfo] = useState<DeviceInfo>({
     version: '0.1.0',
     protocol: 1,
@@ -151,6 +151,11 @@ export function FirmwareView() {
           <button class="btn active" onClick={checkGithub} disabled={checking}>
             {checking ? 'Checking...' : 'Check GitHub Releases'}
           </button>
+          {onOpenFm1Hub && (
+            <button class="btn" style="margin-left:auto" onClick={onOpenFm1Hub}>
+              ⚡ Open FM-1 Firmware Hub
+            </button>
+          )}
         </div>
 
         <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px;margin-bottom:12px">

@@ -12,7 +12,7 @@ extern "C" {
 #endif
 
 /** Initialize the Core 1 real-time 8-track sequencer wrapper with 480 PPQN gptimer. */
-void sc_seq_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring);
+void sc_seq_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring, sc_midi_ring_t *sysex_rx_ring);
 
 /** Thread-safe command dispatcher for frames arriving from ESP32-C6. */
 void sc_seq_dispatch_frame(const sc_frame_header_t *hdr, const uint8_t *payload);

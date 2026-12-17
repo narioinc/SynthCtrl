@@ -18,7 +18,7 @@ static void test_protocol_roundtrip(void) {
         .recording = 0u,
         .usb_connected = 1u,
         .active_preset_slot = 0u,
-        .reserved = 0u,
+        .sd_present = 1u,
     };
 
     size_t len = sc_proto_encode(buf, sizeof(buf), SC_MSG_PLAYHEAD_TICK, 42u,

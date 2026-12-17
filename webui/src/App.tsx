@@ -4,6 +4,7 @@ import {
   SynthCtrlTransport,
   previewNoteAudio,
 } from './protocol/scProtocol';
+import { Fm1SysExSession } from './protocol/fm1Flasher';
 import {
   AppState,
   CcLaneState,
@@ -20,25 +21,46 @@ import { PianoRoll } from './components/PianoRoll';
 import { PadMatrix } from './components/PadMatrix';
 import { SynthPresets } from './components/SynthPresets';
 import { MixerSong } from './components/MixerSong';
+import { Fm1HubView } from './components/Fm1HubView';
 import { FirmwareView } from './components/FirmwareView';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => createInitialState());
+  const [fm1Identity, setFm1Identity] = useState<string | null>(null);
+  const [sdFiles, setSdFiles] = useState<string[]>([]);
   const undoStackRef = useRef<NoteEvent[][]>([]);
   const transportRef = useRef<SynthCtrlTransport | null>(null);
+  const fm1SessionRef = useRef<Fm1SysExSession | null>(null);
+  const prevUsbRef = useRef<boolean>(false);
   const tapTimesRef = useRef<number[]>([]);
 
   useEffect(() => {
     const t = new SynthCtrlTransport();
+    const fm1 = new Fm1SysExSession(t);
     transportRef.current = t;
-    t.onConnectionChange = (ok) => setState((s) => ({ ...s, wsConnected: ok }));
+    fm1SessionRef.current = fm1;
+    t.onConnectionChange = (ok) => {
+      setState((s) => ({ ...s, wsConnected: ok }));
+      if (ok) {
+        fm1.probeIdentity(900).then((id) => { if (id) setFm1Identity(id); });
+      }
+    };
+    t.onSysExPacket = (pkts) => fm1.feedUsbMidi(pkts);
+    t.onSdList = (files) => setSdFiles(files);
     t.onStatus = (st) => {
+      if (st.usbConnected && !prevUsbRef.current) {
+        fm1.probeIdentity(900).then((id) => { if (id) setFm1Identity(id); });
+      } else if (!st.usbConnected && prevUsbRef.current) {
+        setFm1Identity(null);
+      }
+      prevUsbRef.current = st.usbConnected;
       setState((s) => ({
         ...s,
         bpm: st.bpm,
         playing: st.playing,
         recording: st.recording,
         usbConnected: st.usbConnected,
+        sdPresent: st.sdPresent,
         currentStep: Math.floor(st.tick / 120),
       }));
     };
@@ -294,6 +316,15 @@ export function App() {
           <button class={`btn ${state.activeTab === 'mixer' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'mixer' }))}>
             Mixer &amp; Song
           </button>
+          {(fm1Identity || state.activeTab === 'fm1hub') && (
+            <button
+              class={`btn ${state.activeTab === 'fm1hub' ? 'active' : ''}`}
+              style={{ borderColor: 'var(--green)' }}
+              onClick={() => setState((s) => ({ ...s, activeTab: 'fm1hub' }))}
+            >
+              ⚡ FM-1 Hub
+            </button>
+          )}
           <button class={`btn ${state.activeTab === 'firmware' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'firmware' }))}>
             OTA
           </button>
@@ -400,7 +431,25 @@ export function App() {
           />
         )}
 
-        {state.activeTab === 'firmware' && <FirmwareView />}
+        {state.activeTab === 'fm1hub' && (
+          <Fm1HubView
+            fm1Identity={fm1Identity}
+            wsConnected={state.wsConnected}
+            sdPresent={state.sdPresent}
+            sdFiles={sdFiles}
+            transport={transportRef.current}
+            session={fm1SessionRef.current}
+            onStopPlayback={() => {
+              transportRef.current?.send(SC_MSG.TRANSPORT_STOP);
+              setState((s) => ({ ...s, playing: false }));
+            }}
+            onIdentityUpdated={(id) => setFm1Identity(id)}
+          />
+        )}
+
+        {state.activeTab === 'firmware' && (
+          <FirmwareView onOpenFm1Hub={() => setState((s) => ({ ...s, activeTab: 'fm1hub' }))} />
+        )}
       </main>
     </div>
   );

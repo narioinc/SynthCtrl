@@ -4,6 +4,7 @@
 #include "project_store.h"
 #include "sc_ringbuf.h"
 #include "sc_version.h"
+#include "sd_storage.h"
 #include "seq_engine.h"
 #include "usb_midi_host.h"
 
@@ -15,9 +16,13 @@
 static const char *TAG = "synthctrl_p4";
 static sc_midi_ring_t s_midi_tx_ring;
 static sc_midi_ring_t s_midi_rx_ring;
+static sc_midi_ring_t s_sysex_rx_ring;
 
 static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
     if (sc_p4_ota_handle_frame(hdr, payload)) {
+        return;
+    }
+    if (sc_sd_handle_frame(hdr, payload)) {
         return;
     }
     sc_seq_dispatch_frame(hdr, payload);
@@ -30,12 +35,16 @@ void app_main(void) {
     /* Initialize lock-free SPSC MIDI ring buffers (Core 1 <-> Core 0) */
     sc_midi_ring_init(&s_midi_tx_ring);
     sc_midi_ring_init(&s_midi_rx_ring);
+    sc_midi_ring_init(&s_sysex_rx_ring);
 
     /* Core 1: 480 PPQN 8-track real-time sequencer engine */
-    sc_seq_init(&s_midi_tx_ring, &s_midi_rx_ring);
+    sc_seq_init(&s_midi_tx_ring, &s_midi_rx_ring, &s_sysex_rx_ring);
 
     /* Core 0: Load saved 8-slot MIDI presets from P4 NVS */
     sc_store_init(sc_seq_get_engine()->presets);
+
+    /* Core 0: Mount optional MicroSD (TF) card at /sdcard (required for FM-1 firmware storage) */
+    sc_sd_init();
 
     /* Core 0: Class-compliant USB Host MIDI driver */
     sc_usb_midi_host_init(&s_midi_tx_ring, &s_midi_rx_ring);
@@ -45,12 +54,30 @@ void app_main(void) {
 
     ESP_LOGI(TAG, "SynthCtrl P4 online (8 tracks, 8 MIDI preset slots, 480 PPQN)");
 
-    /* Stream playhead & USB status snapshots to ESP32-C6 at ~30 Hz when SDIO is ready */
+    /* Stream SysEx RX (high rate during FM-1 flashing) & playhead snapshots (~30 Hz) to ESP32-C6 */
+    uint8_t sysex_batch[SC_PROTO_MAX_PAYLOAD];
+    uint32_t loop_cnt = 0;
     for (;;) {
         if (sc_link_p4_is_ready()) {
-            sc_playhead_status_t st = sc_seq_get_status(sc_usb_midi_host_is_connected());
-            sc_link_p4_send(SC_MSG_PLAYHEAD_TICK, &st, (uint16_t)sizeof(st));
+            /* Drain any incoming USB-MIDI SysEx packets from connected synth (e.g., FM-1 replies) */
+            uint16_t off = 0;
+            sc_usb_midi_pkt_t pkt;
+            while ((off + 4u) <= sizeof(sysex_batch) && sc_midi_ring_pop(&s_sysex_rx_ring, &pkt)) {
+                sysex_batch[off++] = pkt.cin_cable;
+                sysex_batch[off++] = pkt.midi[0];
+                sysex_batch[off++] = pkt.midi[1];
+                sysex_batch[off++] = pkt.midi[2];
+            }
+            if (off > 0u) {
+                sc_link_p4_send(SC_MSG_SYSEX_RX, sysex_batch, off);
+            }
+            if ((loop_cnt % 6u) == 0u) {
+                sc_playhead_status_t st = sc_seq_get_status(sc_usb_midi_host_is_connected());
+                st.sd_present = sc_sd_is_mounted() ? 1u : 0u;
+                sc_link_p4_send(SC_MSG_PLAYHEAD_TICK, &st, (uint16_t)sizeof(st));
+            }
         }
-        vTaskDelay(pdMS_TO_TICKS(33));
+        loop_cnt++;
+        vTaskDelay(pdMS_TO_TICKS(5));
     }
 }

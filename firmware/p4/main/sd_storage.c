@@ -1,0 +1,154 @@
+#include "sd_storage.h"
+
+#include <dirent.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <string.h>
+#include <sys/stat.h>
+
+#include "board_pins.h"
+#include "driver/gpio.h"
+#include "driver/sdmmc_host.h"
+#include "esp_log.h"
+#include "esp_vfs_fat.h"
+#include "link_sdio_host.h"
+#include "sdmmc_cmd.h"
+
+static const char *TAG = "sc_sd";
+static const char *MOUNT_PT = "/sdcard";
+static const char *FM1_DIR  = "/sdcard/fm1";
+
+static _Atomic bool   s_mounted = false;
+static sdmmc_card_t  *s_card = NULL;
+static FILE          *s_active_file = NULL;
+
+void sc_sd_init(void) {
+    /* Enable MicroSD VDD switch if wired */
+    gpio_config_t pwr_cfg = {
+        .pin_bit_mask = (1ULL << SC_PIN_TF_PWR),
+        .mode         = GPIO_MODE_OUTPUT,
+        .pull_up_en   = GPIO_PULLUP_DISABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+        .intr_type    = GPIO_INTR_DISABLE,
+    };
+    gpio_config(&pwr_cfg);
+    gpio_set_level(SC_PIN_TF_PWR, 0);
+
+    esp_vfs_fat_sdmmc_mount_config_t mount_cfg = {
+        .format_if_mount_failed = false,
+        .max_files              = 4,
+        .allocation_unit_size   = 16 * 1024,
+    };
+
+    sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    host.slot         = SDMMC_HOST_SLOT_0;
+    host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+
+    sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
+    slot_cfg.width = 4;
+    slot_cfg.clk   = SC_PIN_TF_CLK;
+    slot_cfg.cmd   = SC_PIN_TF_CMD;
+    slot_cfg.d0    = SC_PIN_TF_D0;
+    slot_cfg.d1    = SC_PIN_TF_D1;
+    slot_cfg.d2    = SC_PIN_TF_D2;
+    slot_cfg.d3    = SC_PIN_TF_D3;
+
+    esp_err_t err = esp_vfs_fat_sdmmc_mount(MOUNT_PT, &host, &slot_cfg, &mount_cfg, &s_card);
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "No MicroSD card mounted (%s) — FM-1 firmware downloads disabled", esp_err_to_name(err));
+        atomic_store_explicit(&s_mounted, false, memory_order_release);
+        return;
+    }
+
+    mkdir(FM1_DIR, 0775);
+    atomic_store_explicit(&s_mounted, true, memory_order_release);
+    ESP_LOGI(TAG, "MicroSD card mounted at %s (%llu MB) — /sdcard/fm1 ready",
+             MOUNT_PT,
+             ((unsigned long long)s_card->csd.capacity) * s_card->csd.sector_size / (1024ULL * 1024ULL));
+}
+
+bool sc_sd_is_mounted(void) {
+    return atomic_load_explicit(&s_mounted, memory_order_acquire);
+}
+
+static void close_active_file(void) {
+    if (s_active_file) {
+        fflush(s_active_file);
+        fclose(s_active_file);
+        s_active_file = NULL;
+    }
+}
+
+bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
+    if (!hdr) return false;
+    switch ((sc_msg_type_t)hdr->type) {
+        case SC_MSG_SD_WRITE_BEGIN: {
+            close_active_file();
+            if (!sc_sd_is_mounted() || !payload || hdr->payload_len == 0) {
+                ESP_LOGW(TAG, "Rejected SD write: no MicroSD card present");
+                return true;
+            }
+            /* Sanitize basename (prevent path traversal) */
+            char name[96] = { 0 };
+            size_t n = hdr->payload_len < sizeof(name) - 1 ? hdr->payload_len : sizeof(name) - 1;
+            size_t out_i = 0;
+            for (size_t i = 0; i < n && payload[i] != '\0'; ++i) {
+                char c = (char)payload[i];
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '.' || c == '-' || c == '_') {
+                    name[out_i++] = c;
+                }
+            }
+            if (out_i == 0) return true;
+            char path[140];
+            snprintf(path, sizeof(path), "%s/%s", FM1_DIR, name);
+            s_active_file = fopen(path, "wb");
+            if (s_active_file) {
+                ESP_LOGI(TAG, "Saving FM-1 firmware to SD: %s", path);
+            } else {
+                ESP_LOGE(TAG, "Failed to open %s for writing", path);
+            }
+            return true;
+        }
+
+        case SC_MSG_SD_WRITE_CHUNK: {
+            if (s_active_file && payload && hdr->payload_len > 0) {
+                fwrite(payload, 1, hdr->payload_len, s_active_file);
+            }
+            return true;
+        }
+
+        case SC_MSG_SD_WRITE_END: {
+            close_active_file();
+            ESP_LOGI(TAG, "Closed FM-1 firmware file on SD");
+            return true;
+        }
+
+        case SC_MSG_SD_LIST_REQ: {
+            char list_buf[SC_PROTO_MAX_PAYLOAD];
+            size_t used = 0;
+            if (sc_sd_is_mounted()) {
+                DIR *d = opendir(FM1_DIR);
+                if (d) {
+                    struct dirent *ent;
+                    while ((ent = readdir(d)) != NULL) {
+                        size_t len = strlen(ent->d_name);
+                        if (len > 5 && strcmp(ent->d_name + len - 5, ".fwsc") == 0) {
+                            if (used + len + 1 < sizeof(list_buf)) {
+                                memcpy(list_buf + used, ent->d_name, len);
+                                used += len;
+                                list_buf[used++] = '\n';
+                            }
+                        }
+                    }
+                    closedir(d);
+                }
+            }
+            sc_link_p4_send(SC_MSG_SD_LIST_RESP, list_buf, (uint16_t)used);
+            return true;
+        }
+
+        default:
+            return false;
+    }
+}

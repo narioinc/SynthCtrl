@@ -1,7 +1,7 @@
 import { createInitialPresets, MidiPresetSlot } from './presets';
 
 export type TrackViewMode = 'pianoroll' | 'pads';
-export type AppTab = 'sequencer' | 'presets' | 'mixer' | 'firmware';
+export type AppTab = 'sequencer' | 'presets' | 'mixer' | 'fm1hub' | 'firmware';
 
 export interface NoteEvent {
   id: string;
@@ -70,6 +70,7 @@ export interface AppState {
   scaleName: string;
   wsConnected: boolean;
   usbConnected: boolean;
+  sdPresent: boolean;
   audioPreview: boolean;
   tracks: TrackState[];
   presets: MidiPresetSlot[];
@@ -156,6 +157,7 @@ export function createInitialState(): AppState {
     scaleName: 'Major',
     wsConnected: false,
     usbConnected: false,
+    sdPresent: false,
     audioPreview: true,
     tracks,
     presets,

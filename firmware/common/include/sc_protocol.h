@@ -23,8 +23,9 @@ typedef enum {
     SC_MSG_STATUS_SNAPSHOT = 0x04,
 
     /* Real-Time Live MIDI (0x10 - 0x2F) */
-    SC_MSG_LIVE_MIDI       = 0x10, /* 4-byte USB-MIDI event packet(s) */
+    SC_MSG_LIVE_MIDI       = 0x10, /* 4-byte USB-MIDI event packet(s) TX (notes, CC, SysEx) */
     SC_MSG_MIDI_PANIC      = 0x12, /* All Notes Off (CC 123) on all 16 channels */
+    SC_MSG_SYSEX_RX        = 0x13, /* 4-byte USB-MIDI SysEx packet(s) RX (FM-1 -> C6 -> UI) */
 
     /* Transport & Clock (0x30 - 0x4F) */
     SC_MSG_TRANSPORT_PLAY  = 0x30,
@@ -52,6 +53,11 @@ typedef enum {
     SC_MSG_PRESET_RESET    = 0x82,
     SC_MSG_PROJECT_SAVE    = 0x83,
     SC_MSG_PROJECT_LOAD    = 0x84,
+    SC_MSG_SD_WRITE_BEGIN  = 0x85, /* null-terminated filename inside /sdcard/fm1/ */
+    SC_MSG_SD_WRITE_CHUNK  = 0x86, /* raw bytes appended to active SD file */
+    SC_MSG_SD_WRITE_END    = 0x87, /* close & flush active SD file */
+    SC_MSG_SD_LIST_REQ     = 0x88, /* request newline-separated list of .fwsc files in /sdcard/fm1 */
+    SC_MSG_SD_LIST_RESP    = 0x89, /* newline-separated filenames */
 
     /* P4 OTA Streaming (0xA0 - 0xAF) */
     SC_MSG_OTA_BEGIN       = 0xA0,
@@ -82,7 +88,7 @@ typedef struct __attribute__((packed)) {
     uint8_t  recording;
     uint8_t  usb_connected;
     uint8_t  active_preset_slot;
-    uint8_t  reserved;
+    uint8_t  sd_present;        /* 1 if onboard MicroSD card is mounted at /sdcard */
 } sc_playhead_status_t;
 
 /** Compute CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). */
