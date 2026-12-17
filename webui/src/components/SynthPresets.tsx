@@ -58,6 +58,7 @@ export function SynthPresets({
   onSendCC,
 }: SynthPresetsProps) {
   const [editing, setEditing] = useState(false);
+  const [adsrCc, setAdsrCc] = useState({ a: 73, d: 75, s: 79, r: 72 });
   const slot = presets[activeSlot];
 
   const exportJson = () => {
@@ -83,6 +84,26 @@ export function SynthPresets({
             Reset Default
           </button>
           <button class="btn" onClick={exportJson}>Export JSON</button>
+          <label class="btn">
+            Import JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              style="display:none"
+              onChange={async (e) => {
+                const f = (e.target as HTMLInputElement).files?.[0];
+                if (!f) return;
+                try {
+                  const parsed = JSON.parse(await f.text()) as MidiPresetSlot;
+                  if (parsed && typeof parsed.name === 'string' && Array.isArray(parsed.ccs) && Array.isArray(parsed.pads)) {
+                    onUpdatePreset(activeSlot, { ...parsed, slotId: activeSlot, isFactory: false });
+                  }
+                } catch {
+                  /* ignore malformed preset JSON */
+                }
+              }}
+            />
+          </label>
         </div>
 
         <div class="track-strip" style="padding:0;border:none;background:transparent">
@@ -173,6 +194,73 @@ export function SynthPresets({
           })}
         </div>
       </div>
+      {/* Interactive ADSR Envelope Visualizer (standard CC 73/75/79/72, remappable) */}
+      <div class="panel">
+        <div class="toolbar">
+          <span class="pill" style="color:var(--pink)">ADSR ENVELOPE · CH {track.midiChannel + 1}</span>
+          <span style="font-size:11px;color:var(--muted)">
+            Remap CC numbers to match any FM-1 / USB-MIDI synth
+          </span>
+        </div>
+        {(() => {
+          const a = track.ccValues[adsrCc.a] ?? 12;
+          const d = track.ccValues[adsrCc.d] ?? 48;
+          const s = track.ccValues[adsrCc.s] ?? 86;
+          const r = track.ccValues[adsrCc.r] ?? 44;
+          const xA = 10 + (a / 127) * 90;
+          const xD = xA + 8 + (d / 127) * 90;
+          const yS = 84 - (s / 127) * 72;
+          const xHold = xD + 70;
+          const xR = xHold + 8 + (r / 127) * 90;
+          const pts = `10,84 ${xA.toFixed(1)},12 ${xD.toFixed(1)},${yS.toFixed(1)} ${xHold.toFixed(1)},${yS.toFixed(1)} ${xR.toFixed(1)},84`;
+          const stages: Array<{ key: 'a' | 'd' | 's' | 'r'; label: string; val: number; cc: number }> = [
+            { key: 'a', label: 'Attack', val: a, cc: adsrCc.a },
+            { key: 'd', label: 'Decay', val: d, cc: adsrCc.d },
+            { key: 's', label: 'Sustain', val: s, cc: adsrCc.s },
+            { key: 'r', label: 'Release', val: r, cc: adsrCc.r },
+          ];
+          return (
+            <div style="display:grid;grid-template-columns:minmax(240px,1.2fr) minmax(240px,1fr);gap:14px;align-items:center">
+              <svg viewBox="0 0 380 94" style="width:100%;height:94px;background:#0b1120;border:1px solid var(--border);border-radius:8px">
+                <polygon points={`${pts} 10,84`} fill="rgba(236,72,153,0.16)" />
+                <polyline points={pts} fill="none" stroke="#ec4899" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" />
+                <circle cx={xA} cy={12} r="3.5" fill="#22d3ee" />
+                <circle cx={xD} cy={yS} r="3.5" fill="#a855f7" />
+                <circle cx={xR} cy={84} r="3.5" fill="#f59e0b" />
+              </svg>
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;font-size:11px">
+                {stages.map((st) => (
+                  <div key={st.key} style="display:flex;flex-direction:column;gap:3px">
+                    <div style="display:flex;justify-content:space-between;align-items:center">
+                      <span><strong>{st.label}</strong> {st.val}</span>
+                      <label style="color:var(--muted);font-size:10px">
+                        CC
+                        <input
+                          class="input"
+                          type="number"
+                          min={0}
+                          max={127}
+                          value={st.cc}
+                          style="width:40px;padding:1px 3px;margin-left:2px;font-size:10px"
+                          onInput={(e) => setAdsrCc({ ...adsrCc, [st.key]: Number((e.target as HTMLInputElement).value) & 0x7f })}
+                        />
+                      </label>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={127}
+                      value={st.val}
+                      onInput={(e) => onSendCC(st.cc, Number((e.target as HTMLInputElement).value))}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
       {/* Universal Per-Track MIDI LFOs (2 per track, BPM-synced on ESP32-P4 Core 1) */}
       <div class="panel">
         <div class="toolbar">

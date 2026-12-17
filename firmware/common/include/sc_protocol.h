@@ -46,6 +46,7 @@ typedef enum {
     SC_MSG_MUTE_SOLO       = 0x56,
     SC_MSG_EUCLIDEAN_GEN   = 0x57,
     SC_MSG_LFO_CONFIG      = 0x58, /* track, lfo_idx, wave, cc_num, rate_div, depth, offset, enabled */
+    SC_MSG_SONG_CONFIG     = 0x59, /* song_mode, song_len, [pattern_idx, repeats, mute_mask] * len */
 
     /* Projects & 8-Slot Presets (0x80 - 0x9F) */
     SC_MSG_PRESET_GET      = 0x80,

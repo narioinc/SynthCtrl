@@ -61,6 +61,9 @@ export interface AppState {
   activeTab: AppTab;
   activeTrack: number;
   activePresetSlot: number;
+  activePattern: number;
+  queuedPattern: number | null;
+  songMode: boolean;
   bpm: number;
   playing: boolean;
   recording: boolean;
@@ -73,6 +76,7 @@ export interface AppState {
   sdPresent: boolean;
   audioPreview: boolean;
   tracks: TrackState[];
+  patterns: TrackState[][];
   presets: MidiPresetSlot[];
   songRows: SongRow[];
 }
@@ -144,10 +148,26 @@ export function createInitialState(): AppState {
     ],
   }));
 
+  const cloneTracksEmpty = (): TrackState[] =>
+    tracks.map((t) => ({
+      ...t,
+      notes: [],
+      ccValues: { ...t.ccValues },
+      ccLane: { ...t.ccLane, steps: Array.from({ length: t.lengthSteps }, () => null) },
+      lfos: [{ ...t.lfos[0] }, { ...t.lfos[1] }],
+    }));
+
+  const patterns: TrackState[][] = Array.from({ length: 8 }, (_, idx) =>
+    idx === 0 ? tracks : cloneTracksEmpty()
+  );
+
   return {
     activeTab: 'sequencer',
     activeTrack: 0,
     activePresetSlot: 0,
+    activePattern: 0,
+    queuedPattern: null,
+    songMode: false,
     bpm: 124.0,
     playing: false,
     recording: false,
@@ -160,6 +180,7 @@ export function createInitialState(): AppState {
     sdPresent: false,
     audioPreview: true,
     tracks,
+    patterns,
     presets,
     songRows: [
       { id: 's1', patternIdx: 0, repeats: 4, muteMask: 0 },

@@ -211,6 +211,35 @@ static void test_midi_lfo_and_panic(void) {
     assert(panic_msgs == 16);
 }
 
+static void test_pattern_queue_and_song_mode(void) {
+    sc_sequencer_t seq;
+    sc_midi_ring_t ring;
+    sc_sequencer_init(&seq);
+    sc_midi_ring_init(&ring);
+    seq.tracks[0].length_steps = 4u; /* 4 * 120 = 480 ticks per bar */
+
+    /* Song mode: pattern 0 for 1 rep, then pattern 2 */
+    seq.song_mode = 1u;
+    seq.song_len = 2u;
+    seq.song[0] = (sc_song_row_t){ .pattern_idx = 0u, .repeats = 1u, .mute_mask = 0u };
+    seq.song[1] = (sc_song_row_t){ .pattern_idx = 2u, .repeats = 2u, .mute_mask = 0u };
+    sc_sequencer_play(&seq, &ring);
+
+    for (uint32_t t = 0; t < 480u; ++t) sc_sequencer_tick(&seq, &ring);
+    assert(seq.active_pattern == 2u);
+    assert(seq.pattern_change_pending == 1u);
+    seq.pattern_change_pending = 0u;
+
+    /* Live bar-quantized queue to pattern 5 */
+    sc_sequencer_queue_pattern(&seq, 5u, false);
+    assert(seq.active_pattern == 2u);
+    assert(seq.queued_pattern == 5u);
+    for (uint32_t t = 0; t < 480u; ++t) sc_sequencer_tick(&seq, &ring);
+    assert(seq.active_pattern == 5u);
+    assert(seq.queued_pattern == 0xFFu);
+    assert(seq.pattern_change_pending == 1u);
+}
+
 int main(void) {
     test_protocol_roundtrip();
     test_lockfree_ringbuf();
@@ -219,6 +248,7 @@ int main(void) {
     test_cc_interpolation_and_euclidean_and_scale();
     test_conditional_triggers_and_fill();
     test_midi_lfo_and_panic();
+    test_pattern_queue_and_song_mode();
     printf("All SynthCtrl Phase 2 sequencer & common tests passed (v%s, proto v%d)\n",
            SC_FW_VERSION_STR, SC_PROTOCOL_VERSION);
     return 0;

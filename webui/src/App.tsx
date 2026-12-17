@@ -12,6 +12,7 @@ import {
   NOTE_NAMES,
   NoteEvent,
   SCALES,
+  SongRow,
   TrackState,
   createInitialState,
   nextUid,
@@ -54,15 +55,32 @@ export function App() {
         setFm1Identity(null);
       }
       prevUsbRef.current = st.usbConnected;
-      setState((s) => ({
-        ...s,
-        bpm: st.bpm,
-        playing: st.playing,
-        recording: st.recording,
-        usbConnected: st.usbConnected,
-        sdPresent: st.sdPresent,
-        currentStep: Math.floor(st.tick / 120),
-      }));
+      setState((s) => {
+        const nextPat = st.patternIdx % 8;
+        let tracks = s.tracks;
+        let patterns = s.patterns;
+        let activePattern = s.activePattern;
+        let queuedPattern = s.queuedPattern;
+        if (nextPat !== s.activePattern && s.patterns[nextPat]) {
+          patterns = s.patterns.map((p, i) => (i === s.activePattern ? s.tracks : p));
+          tracks = patterns[nextPat];
+          activePattern = nextPat;
+          if (queuedPattern === nextPat) queuedPattern = null;
+        }
+        return {
+          ...s,
+          bpm: st.bpm,
+          playing: st.playing,
+          recording: st.recording,
+          usbConnected: st.usbConnected,
+          sdPresent: st.sdPresent,
+          currentStep: Math.floor(st.tick / 120),
+          activePattern,
+          queuedPattern,
+          tracks,
+          patterns,
+        };
+      });
     };
     t.connect();
   }, []);
@@ -121,9 +139,41 @@ export function App() {
     }
   };
 
+  const COND_MAP: Record<string, number> = {
+    ALWAYS: 0, '1:2': 1, '2:2': 2, '1:4': 3, '2:4': 4, '3:4': 5, '4:4': 6, FIRST: 7, FILL: 8, '!FILL': 9,
+  };
+
+  const syncTrackNotesToP4 = (trackId: number, notes: NoteEvent[]) => {
+    const t = transportRef.current;
+    if (!t || !t.connected) return;
+    t.send(SC_MSG.PATTERN_CLEAR, new Uint8Array([trackId]));
+    for (const n of notes) {
+      const buf = new Uint8Array(13);
+      const dv = new DataView(buf.buffer);
+      buf[0] = trackId;
+      dv.setUint32(1, Math.max(0, Math.round(n.startStep * 120)), true);
+      dv.setUint16(5, Math.max(10, Math.round(n.lengthSteps * 120)), true);
+      buf[7] = n.microOffset & 0xff;
+      buf[8] = n.pitch & 0x7f;
+      buf[9] = Math.max(1, Math.min(127, n.velocity));
+      buf[10] = Math.max(0, Math.min(100, n.probability));
+      buf[11] = Math.max(1, Math.min(8, n.ratchet));
+      buf[12] = COND_MAP[n.condition] ?? 0;
+      t.send(SC_MSG.NOTE_UPSERT, buf);
+    }
+  };
+
+  const syncTrackConfigToP4 = (tr: TrackState) => {
+    transportRef.current?.send(
+      SC_MSG.TRACK_CONFIG,
+      new Uint8Array([tr.id, tr.midiChannel & 0x0f, Math.max(1, Math.min(64, tr.lengthSteps)), tr.swing, 3])
+    );
+  };
+
   const patchTrack = (trackId: number, patch: Partial<TrackState>) => {
     setState((s) => {
       const tracks = s.tracks.map((tr) => (tr.id === trackId ? { ...tr, ...patch } : tr));
+      const patterns = s.patterns.map((p, i) => (i === s.activePattern ? tracks : p));
       const updated = tracks[trackId];
       if (patch.muted !== undefined || patch.solo !== undefined) {
         transportRef.current?.send(
@@ -131,7 +181,10 @@ export function App() {
           new Uint8Array([trackId, updated.muted ? 1 : 0, updated.solo ? 1 : 0])
         );
       }
-      return { ...s, tracks };
+      if (patch.midiChannel !== undefined || patch.lengthSteps !== undefined || patch.swing !== undefined) {
+        syncTrackConfigToP4(updated);
+      }
+      return { ...s, tracks, patterns };
     });
   };
 
@@ -140,6 +193,114 @@ export function App() {
       undoStackRef.current = [...undoStackRef.current.slice(-19), activeTrack.notes];
     }
     patchTrack(state.activeTrack, { notes });
+    syncTrackNotesToP4(state.activeTrack, notes);
+  };
+
+  const syncSongToP4 = (songMode: boolean, rows: SongRow[]) => {
+    const len = Math.min(64, rows.length);
+    const buf = new Uint8Array(2 + len * 3);
+    buf[0] = songMode ? 1 : 0;
+    buf[1] = len;
+    for (let i = 0; i < len; i++) {
+      buf[2 + i * 3] = rows[i].patternIdx & 0x07;
+      buf[3 + i * 3] = Math.max(1, Math.min(32, rows[i].repeats));
+      buf[4 + i * 3] = rows[i].muteMask & 0xff;
+    }
+    transportRef.current?.send(SC_MSG.SONG_CONFIG, buf);
+  };
+
+  const handleQueuePattern = (patIdx: number, immediate: boolean) => {
+    const idx = patIdx & 0x07;
+    transportRef.current?.send(SC_MSG.PATTERN_SELECT, new Uint8Array([idx, immediate ? 1 : 0]));
+    setState((s) => {
+      if (immediate || !s.playing || !s.wsConnected) {
+        const patterns = s.patterns.map((p, i) => (i === s.activePattern ? s.tracks : p));
+        return {
+          ...s,
+          patterns,
+          tracks: patterns[idx] ?? s.tracks,
+          activePattern: idx,
+          queuedPattern: null,
+          songMode: false,
+        };
+      }
+      return { ...s, queuedPattern: idx, songMode: false };
+    });
+  };
+
+  const handleSaveProjectSlot = (slot: number) => {
+    transportRef.current?.send(SC_MSG.PROJECT_SAVE, new Uint8Array([slot & 0x07]));
+    try {
+      const snap = {
+        version: 1,
+        bpm: state.bpm,
+        scaleRoot: state.scaleRoot,
+        scaleName: state.scaleName,
+        activePresetSlot: state.activePresetSlot,
+        patterns: state.patterns.map((p, i) => (i === state.activePattern ? state.tracks : p)),
+        presets: state.presets,
+        songRows: state.songRows,
+      };
+      localStorage.setItem(`sc_proj_slot_${slot}`, JSON.stringify(snap));
+    } catch { /* ignore quota */ }
+  };
+
+  const applyProjectSnapshot = (snap: any) => {
+    if (!snap || !Array.isArray(snap.patterns) || snap.patterns.length === 0) return;
+    const patterns: TrackState[][] = snap.patterns.slice(0, 8);
+    const tracks = patterns[0];
+    setState((s) => ({
+      ...s,
+      bpm: typeof snap.bpm === 'number' ? snap.bpm : s.bpm,
+      scaleRoot: typeof snap.scaleRoot === 'number' ? snap.scaleRoot : s.scaleRoot,
+      scaleName: typeof snap.scaleName === 'string' ? snap.scaleName : s.scaleName,
+      activePresetSlot: typeof snap.activePresetSlot === 'number' ? snap.activePresetSlot : s.activePresetSlot,
+      patterns,
+      tracks,
+      activePattern: 0,
+      queuedPattern: null,
+      presets: Array.isArray(snap.presets) ? snap.presets : s.presets,
+      songRows: Array.isArray(snap.songRows) ? snap.songRows : s.songRows,
+    }));
+    for (const tr of tracks) {
+      syncTrackConfigToP4(tr);
+      syncTrackNotesToP4(tr.id, tr.notes);
+    }
+  };
+
+  const handleLoadProjectSlot = (slot: number) => {
+    transportRef.current?.send(SC_MSG.PROJECT_LOAD, new Uint8Array([slot & 0x07]));
+    try {
+      const raw = localStorage.getItem(`sc_proj_slot_${slot}`);
+      if (raw) applyProjectSnapshot(JSON.parse(raw));
+    } catch { /* ignore */ }
+  };
+
+  const handleExportProjectJson = () => {
+    const snap = {
+      name: 'SynthCtrl Project',
+      version: 1,
+      bpm: state.bpm,
+      scaleRoot: state.scaleRoot,
+      scaleName: state.scaleName,
+      activePresetSlot: state.activePresetSlot,
+      patterns: state.patterns.map((p, i) => (i === state.activePattern ? state.tracks : p)),
+      presets: state.presets,
+      songRows: state.songRows,
+    };
+    const blob = new Blob([JSON.stringify(snap, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `synthctrl-project-${Math.round(state.bpm)}bpm.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportProjectJson = (jsonText: string) => {
+    try {
+      applyProjectSnapshot(JSON.parse(jsonText));
+    } catch { /* ignore malformed JSON */ }
   };
 
   const handleUndo = () => {
@@ -160,7 +321,9 @@ export function App() {
       id: nextUid(),
       startStep: n.startStep + curLen,
     }));
-    patchTrack(state.activeTrack, { lengthSteps: nextLen, notes: [...activeTrack.notes, ...duped] });
+    const nextNotes = [...activeTrack.notes, ...duped];
+    patchTrack(state.activeTrack, { lengthSteps: nextLen, notes: nextNotes });
+    syncTrackNotesToP4(state.activeTrack, nextNotes);
   };
 
   const handleUpdateCcLane = (lane: CcLaneState, stepIdx?: number, val?: number) => {
@@ -393,6 +556,7 @@ export function App() {
                 onUpdateCcLane={handleUpdateCcLane}
                 onDoubleLength={handleDoubleLength}
                 onLiveNote={sendLiveNote}
+                presetCcs={activePreset.ccs}
               />
             ) : (
               <PadMatrix
@@ -426,8 +590,24 @@ export function App() {
           <MixerSong
             tracks={state.tracks}
             songRows={state.songRows}
+            activePattern={state.activePattern}
+            queuedPattern={state.queuedPattern}
+            songMode={state.songMode}
             onPatchTrack={patchTrack}
-            onUpdateSong={(rows) => setState((s) => ({ ...s, songRows: rows }))}
+            onUpdateSong={(rows) => {
+              setState((s) => ({ ...s, songRows: rows }));
+              syncSongToP4(state.songMode, rows);
+            }}
+            onToggleSongMode={() => {
+              const next = !state.songMode;
+              setState((s) => ({ ...s, songMode: next, queuedPattern: null }));
+              syncSongToP4(next, state.songRows);
+            }}
+            onQueuePattern={handleQueuePattern}
+            onSaveProjectSlot={handleSaveProjectSlot}
+            onLoadProjectSlot={handleLoadProjectSlot}
+            onExportProjectJson={handleExportProjectJson}
+            onImportProjectJson={handleImportProjectJson}
           />
         )}
 

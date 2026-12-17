@@ -107,6 +107,8 @@ typedef struct {
     uint8_t           song_pos;
     uint8_t           song_rep_counter;
     uint8_t           active_pattern;
+    uint8_t           queued_pattern;          /* 0xFF = none queued */
+    uint8_t           pattern_change_pending;  /* 1 when host engine should swap active_pattern bank */
     uint8_t           active_preset_slot;
     uint8_t           clock_source;
     uint8_t           send_midi_clock;
@@ -151,6 +153,9 @@ uint8_t sc_sequencer_generate_euclidean(sc_sequencer_t *seq, uint8_t track_idx,
 
 /** Scale quantizer (snaps any MIDI note 0..127 into root + scale). */
 uint8_t sc_sequencer_quantize_scale(uint8_t note, uint8_t root_pc, sc_scale_t scale);
+
+/** Queue a pattern switch (immediate=true swaps now; false waits for next master bar wrap). */
+void sc_sequencer_queue_pattern(sc_sequencer_t *seq, uint8_t pattern_idx, bool immediate);
 
 /** Apply a preset slot (0..7) channel map to the 8 tracks. */
 void sc_sequencer_apply_preset_slot(sc_sequencer_t *seq, uint8_t slot_id);

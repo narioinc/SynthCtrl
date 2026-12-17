@@ -1,13 +1,39 @@
+import { useState } from 'preact/hooks';
 import { SongRow, TrackState } from '../state/store';
 
 interface MixerSongProps {
   tracks: TrackState[];
   songRows: SongRow[];
+  activePattern: number;
+  queuedPattern: number | null;
+  songMode: boolean;
   onPatchTrack: (trackId: number, patch: Partial<TrackState>) => void;
   onUpdateSong: (rows: SongRow[]) => void;
+  onToggleSongMode: () => void;
+  onQueuePattern: (patIdx: number, immediate: boolean) => void;
+  onSaveProjectSlot: (slot: number) => void;
+  onLoadProjectSlot: (slot: number) => void;
+  onExportProjectJson: () => void;
+  onImportProjectJson: (jsonText: string) => void;
 }
 
-export function MixerSong({ tracks, songRows, onPatchTrack, onUpdateSong }: MixerSongProps) {
+export function MixerSong({
+  tracks,
+  songRows,
+  activePattern,
+  queuedPattern,
+  songMode,
+  onPatchTrack,
+  onUpdateSong,
+  onToggleSongMode,
+  onQueuePattern,
+  onSaveProjectSlot,
+  onLoadProjectSlot,
+  onExportProjectJson,
+  onImportProjectJson,
+}: MixerSongProps) {
+  const [projSlot, setProjSlot] = useState(0);
+  const [snapMsg, setSnapMsg] = useState<string | null>(null);
   return (
     <div style="display:flex;flex-direction:column;gap:12px">
       <div class="panel">
@@ -36,16 +62,19 @@ export function MixerSong({ tracks, songRows, onPatchTrack, onUpdateSong }: Mixe
               </label>
 
               <label style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
-                Steps
-                <select
-                  class="select"
+                Steps (1–64)
+                <input
+                  class="input"
+                  type="number"
+                  min={1}
+                  max={64}
                   value={t.lengthSteps}
-                  onChange={(e) => onPatchTrack(t.id, { lengthSteps: Number((e.target as HTMLSelectElement).value) })}
-                >
-                  {[4, 8, 12, 16, 24, 32, 48, 64].map((len) => (
-                    <option key={len} value={len}>{len}</option>
-                  ))}
-                </select>
+                  style="width:52px;padding:3px 5px;font-size:11px"
+                  onInput={(e) => {
+                    const v = Math.max(1, Math.min(64, Number((e.target as HTMLInputElement).value) || 1));
+                    onPatchTrack(t.id, { lengthSteps: v });
+                  }}
+                />
               </label>
 
               <label style="font-size:11px;color:var(--muted);display:flex;justify-content:space-between;align-items:center">
@@ -90,7 +119,38 @@ export function MixerSong({ tracks, songRows, onPatchTrack, onUpdateSong }: Mixe
 
       <div class="panel">
         <div class="toolbar">
+          <span class="pill" style="color:var(--cyan)">LIVE PATTERN QUEUE (P1–P8)</span>
+          <span style="font-size:11px;color:var(--muted)">
+            Click to queue at next bar · Shift+Click to switch immediately
+          </span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(8,1fr);gap:6px">
+          {Array.from({ length: 8 }, (_, idx) => {
+            const isActive = activePattern === idx;
+            const isQueued = queuedPattern === idx;
+            return (
+              <button
+                key={idx}
+                class={`btn ${isActive ? 'active' : isQueued ? 'fill-on' : ''}`}
+                style="padding:10px 4px;font-weight:700"
+                onClick={(e) => onQueuePattern(idx, (e as MouseEvent).shiftKey)}
+              >
+                P{idx + 1}{isQueued ? ' ⏳' : ''}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
           <span class="pill">SONG MODE ARRANGER</span>
+          <button
+            class={`btn ${songMode ? 'play-on' : ''}`}
+            onClick={onToggleSongMode}
+          >
+            {songMode ? 'Song Mode: ON' : 'Song Mode: OFF'}
+          </button>
           <button
             class="btn active"
             onClick={() =>
@@ -114,11 +174,11 @@ export function MixerSong({ tracks, songRows, onPatchTrack, onUpdateSong }: Mixe
                   class="input"
                   type="number"
                   min={1}
-                  max={64}
+                  max={8}
                   value={row.patternIdx + 1}
                   style="width:56px;margin-left:4px"
                   onInput={(e) => {
-                    const v = Math.max(0, Math.min(63, Number((e.target as HTMLInputElement).value) - 1));
+                    const v = Math.max(0, Math.min(7, Number((e.target as HTMLInputElement).value) - 1));
                     onUpdateSong(songRows.map((r) => (r.id === row.id ? { ...r, patternIdx: v } : r)));
                   }}
                 />
@@ -148,6 +208,63 @@ export function MixerSong({ tracks, songRows, onPatchTrack, onUpdateSong }: Mixe
             </div>
           ))}
         </div>
+      </div>
+
+      <div class="panel">
+        <div class="toolbar">
+          <span class="pill" style="color:var(--green)">PROJECT &amp; PATCH SNAPSHOTS (SD / P4 FLASH + JSON)</span>
+        </div>
+        <div class="toolbar" style="margin-bottom:0">
+          <label style="font-size:12px">
+            Slot:
+            <select
+              class="select"
+              style="margin-left:4px"
+              value={projSlot}
+              onChange={(e) => setProjSlot(Number((e.target as HTMLSelectElement).value))}
+            >
+              {Array.from({ length: 8 }, (_, i) => (
+                <option key={i} value={i}>Project Slot {i + 1}</option>
+              ))}
+            </select>
+          </label>
+          <button
+            class="btn active"
+            onClick={() => {
+              onSaveProjectSlot(projSlot);
+              setSnapMsg(`Saved Project Slot ${projSlot + 1} to SynthCtrl (SD/Flash)`);
+            }}
+          >
+            Save Slot
+          </button>
+          <button
+            class="btn"
+            onClick={() => {
+              onLoadProjectSlot(projSlot);
+              setSnapMsg(`Loaded Project Slot ${projSlot + 1}`);
+            }}
+          >
+            Load Slot
+          </button>
+          <button class="btn" style="margin-left:auto" onClick={onExportProjectJson}>
+            Export Project JSON
+          </button>
+          <label class="btn">
+            Import Project JSON
+            <input
+              type="file"
+              accept=".json,application/json"
+              style="display:none"
+              onChange={async (e) => {
+                const f = (e.target as HTMLInputElement).files?.[0];
+                if (!f) return;
+                onImportProjectJson(await f.text());
+                setSnapMsg(`Imported ${f.name}`);
+              }}
+            />
+          </label>
+        </div>
+        {snapMsg && <div style="font-size:11px;color:var(--green);margin-top:6px">{snapMsg}</div>}
       </div>
     </div>
   );

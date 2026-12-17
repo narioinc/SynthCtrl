@@ -12,6 +12,7 @@ interface PianoRollProps {
   onUpdateCcLane: (lane: CcLaneState, stepIdx?: number, val?: number) => void;
   onDoubleLength: () => void;
   onLiveNote: (pitch: number, vel: number, on: boolean) => void;
+  presetCcs?: { label: string; ccNum: number }[];
 }
 
 const KEY_W = 52;
@@ -41,13 +42,17 @@ export function PianoRoll({
   onUpdateCcLane,
   onDoubleLength,
   onLiveNote,
+  presetCcs = [],
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [gateSteps, setGateSteps] = useState(1);
   const [chordMode, setChordMode] = useState<string>('Single');
   const [showGhosts, setShowGhosts] = useState(true);
+  const [showVelLane, setShowVelLane] = useState(false);
   const [showCcLane, setShowCcLane] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const paintingCcRef = useRef(false);
+  const paintingVelRef = useRef(false);
 
   const scaleSet = new Set(SCALES[scaleName] ?? SCALES.Chromatic);
   const totalWidth = KEY_W + track.lengthSteps * STEP_W;
@@ -229,6 +234,87 @@ export function PianoRoll({
     );
   };
 
+  const getScalePitches = (minP = 48, maxP = 76): number[] => {
+    const out: number[] = [];
+    for (let p = minP; p <= maxP; p++) {
+      if (scaleSet.has((p - scaleRoot + 120) % 12)) out.push(p);
+    }
+    return out.length > 0 ? out : [60];
+  };
+
+  const randomizeInScale = () => {
+    const pool = getScalePitches(48, 72);
+    const out: NoteEvent[] = [];
+    for (let s = 0; s < track.lengthSteps; s++) {
+      const chance = s % 4 === 0 ? 0.65 : 0.32;
+      if (Math.random() < chance) {
+        const pitch = pool[Math.floor(Math.random() * pool.length)];
+        out.push({
+          id: nextUid(),
+          startStep: s,
+          lengthSteps: s % 4 === 0 && Math.random() < 0.4 ? 2 : 1,
+          pitch,
+          velocity: 78 + Math.floor(Math.random() * 44),
+          probability: 100,
+          ratchet: 1,
+          microOffset: 0,
+          condition: 'ALWAYS',
+        });
+      }
+    }
+    onUpdateNotes(out);
+  };
+
+  const mutatePattern = () => {
+    if (track.notes.length === 0) {
+      randomizeInScale();
+      return;
+    }
+    const pool = getScalePitches(36, 84);
+    const next = track.notes.map((n) => {
+      if (Math.random() > 0.3) return n;
+      const roll = Math.random();
+      if (roll < 0.45) {
+        let bestIdx = 0;
+        let bestDist = 999;
+        pool.forEach((p, i) => {
+          const d = Math.abs(p - n.pitch);
+          if (d < bestDist) { bestDist = d; bestIdx = i; }
+        });
+        const delta = Math.random() < 0.5 ? -1 : 1;
+        const ni = Math.max(0, Math.min(pool.length - 1, bestIdx + delta));
+        return { ...n, pitch: pool[ni] };
+      } else if (roll < 0.75) {
+        const shift = Math.random() < 0.5 ? -1 : 1;
+        return { ...n, startStep: (n.startStep + shift + track.lengthSteps) % track.lengthSteps };
+      } else {
+        const dv = Math.round((Math.random() - 0.5) * 36);
+        return { ...n, velocity: Math.max(24, Math.min(127, n.velocity + dv)) };
+      }
+    });
+    onUpdateNotes(next);
+  };
+
+  const setStepVelocity = (step: number, ev: PointerEvent) => {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const rel = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / Math.max(1, r.height)));
+    const vel = Math.max(1, Math.min(127, Math.round(rel * 127)));
+    const has = track.notes.some((n) => Math.floor(n.startStep) === step);
+    if (!has) return;
+    onUpdateNotes(track.notes.map((n) => (Math.floor(n.startStep) === step ? { ...n, velocity: vel } : n)));
+  };
+
+  const setStepCc = (step: number, ev: PointerEvent) => {
+    const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
+    const rel = Math.max(0, Math.min(1, 1 - (ev.clientY - r.top) / Math.max(1, r.height)));
+    const nv = Math.round(rel * 127);
+    const len = Math.max(1, Math.min(64, track.lengthSteps));
+    const next = [...track.ccLane.steps];
+    while (next.length < len) next.push(null);
+    next[step] = nv;
+    onUpdateCcLane({ ...track.ccLane, steps: next }, step, nv);
+  };
+
   return (
     <div class="panel">
       <div class="toolbar">
@@ -254,8 +340,17 @@ export function PianoRoll({
         <button class={`btn ${showGhosts ? 'active' : ''}`} onClick={() => setShowGhosts(!showGhosts)}>
           Ghost Notes
         </button>
+        <button class={`btn ${showVelLane ? 'active' : ''}`} onClick={() => setShowVelLane(!showVelLane)}>
+          Vel Lane
+        </button>
         <button class={`btn ${showCcLane ? 'active' : ''}`} onClick={() => setShowCcLane(!showCcLane)}>
           CC Lane
+        </button>
+        <button class="btn" title="Generate random melody in active scale" onClick={randomizeInScale}>
+          Rnd Scale
+        </button>
+        <button class="btn" title="Subtly mutate pitch, timing, and velocity" onClick={mutatePattern}>
+          Mutate
         </button>
         <button class="btn" title="Shift pattern left 1 step" onClick={() => onUpdateNotes(track.notes.map((n) => ({ ...n, startStep: (n.startStep - 1 + track.lengthSteps) % track.lengthSteps })))}>
           &lt;&lt;
@@ -280,10 +375,59 @@ export function PianoRoll({
         />
       </div>
 
+      {showVelLane && (
+        <div
+          style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)"
+          onPointerUp={() => { paintingVelRef.current = false; }}
+          onPointerLeave={() => { paintingVelRef.current = false; }}
+        >
+          <div class="toolbar" style="margin-bottom:6px">
+            <span class="pill" style="color:var(--amber)">VELOCITY LANE ({track.lengthSteps} STEPS · DRAG TO EDIT)</span>
+          </div>
+          <div style="overflow-x:auto">
+            <div style={{ display: 'flex', gap: '3px', height: '56px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+              {Array.from({ length: track.lengthSteps }, (_, s) => {
+                const notesHere = track.notes.filter((n) => Math.floor(n.startStep) === s);
+                const maxV = notesHere.length > 0 ? Math.max(...notesHere.map((n) => n.velocity)) : null;
+                const pct = maxV !== null ? Math.max(6, Math.round((maxV / 127) * 100)) : 0;
+                return (
+                  <div
+                    key={s}
+                    style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;cursor:ns-resize;display:flex;align-items:flex-end"
+                    title={`Step ${s + 1}: ${maxV !== null ? `Vel ${maxV}` : 'no note'}`}
+                    onPointerDown={(e) => { paintingVelRef.current = true; setStepVelocity(s, e); }}
+                    onPointerMove={(e) => { if (paintingVelRef.current) setStepVelocity(s, e); }}
+                  >
+                    {maxV !== null && (
+                      <div style={{ width: '100%', height: `${pct}%`, background: 'var(--amber)', borderRadius: '2px' }} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {showCcLane && (
-        <div style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)">
+        <div
+          style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)"
+          onPointerUp={() => { paintingCcRef.current = false; }}
+          onPointerLeave={() => { paintingCcRef.current = false; }}
+        >
           <div class="toolbar" style="margin-bottom:8px">
-            <span class="pill" style="color:var(--cyan)">CC AUTOMATION / P-LOCK (ANY USB-MIDI CC)</span>
+            <span class="pill" style="color:var(--cyan)">CC AUTOMATION / P-LOCK ({track.lengthSteps} STEPS)</span>
+            {presetCcs.length > 0 && (
+              <select
+                class="select"
+                value={track.ccLane.ccNum}
+                onChange={(e) => onUpdateCcLane({ ...track.ccLane, ccNum: Number((e.target as HTMLSelectElement).value) & 0x7f })}
+              >
+                {presetCcs.map((c, i) => (
+                  <option key={`${c.ccNum}-${i}`} value={c.ccNum}>CC {c.ccNum} · {c.label}</option>
+                ))}
+              </select>
+            )}
             <label style="font-size:12px">
               CC#
               <input
@@ -304,36 +448,36 @@ export function PianoRoll({
             </button>
             <button
               class="btn"
-              onClick={() => onUpdateCcLane({ ...track.ccLane, steps: Array.from({ length: Math.min(16, track.lengthSteps) }, () => null) })}
+              onClick={() => onUpdateCcLane({ ...track.ccLane, steps: Array.from({ length: track.lengthSteps }, () => null) })}
             >
               Clear Lane
             </button>
           </div>
-          <div style="display:grid;grid-template-columns:repeat(16,1fr);gap:4px;height:68px;align-items:end">
-            {Array.from({ length: 16 }, (_, s) => {
-              const v = track.ccLane.steps[s] ?? null;
-              const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
-              return (
-                <div
-                  key={s}
-                  style="height:100%;background:#131c31;border:1px solid var(--border);border-radius:4px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
-                  title={`Step ${s + 1}: ${v !== null ? v : 'empty'}`}
-                  onPointerDown={(e) => {
-                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                    const rel = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / Math.max(1, r.height)));
-                    const nv = Math.round(rel * 127);
-                    const next = [...track.ccLane.steps];
-                    while (next.length < 16) next.push(null);
-                    next[s] = nv;
-                    onUpdateCcLane({ ...track.ccLane, steps: next }, s, nv);
-                  }}
-                >
-                  {v !== null && (
-                    <div style={{ width: '100%', height: `${pct}%`, background: 'var(--cyan)', borderRadius: '3px' }} />
-                  )}
-                </div>
-              );
-            })}
+          <div style="overflow-x:auto">
+            <div style={{ display: 'flex', gap: '3px', height: '68px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+              {Array.from({ length: track.lengthSteps }, (_, s) => {
+                const v = track.ccLane.steps[s] ?? null;
+                const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
+                return (
+                  <div
+                    key={s}
+                    style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
+                    title={`Step ${s + 1}: ${v !== null ? v : 'empty'} (dbl-click to clear)`}
+                    onPointerDown={(e) => { paintingCcRef.current = true; setStepCc(s, e); }}
+                    onPointerMove={(e) => { if (paintingCcRef.current) setStepCc(s, e); }}
+                    onDblClick={() => {
+                      const next = [...track.ccLane.steps];
+                      next[s] = null;
+                      onUpdateCcLane({ ...track.ccLane, steps: next });
+                    }}
+                  >
+                    {v !== null && (
+                      <div style={{ width: '100%', height: `${pct}%`, background: 'var(--cyan)', borderRadius: '2px' }} />
+                    )}
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -363,6 +507,18 @@ export function PianoRoll({
               <option value={2}>2</option>
               <option value={4}>4</option>
               <option value={8}>8</option>
+            </select>
+          </label>
+          <label style="font-size:12px">
+            Micro {selectedNote.microOffset > 0 ? `+${selectedNote.microOffset}` : selectedNote.microOffset}t
+            <input type="range" min={-60} max={60} value={selectedNote.microOffset} onInput={(e) => patchSelected({ microOffset: Number((e.target as HTMLInputElement).value) })} />
+          </label>
+          <label style="font-size:12px">
+            Cond
+            <select class="select" style="margin-left:4px" value={selectedNote.condition} onChange={(e) => patchSelected({ condition: (e.target as HTMLSelectElement).value })}>
+              {['ALWAYS', '1:2', '2:2', '1:4', '2:4', '3:4', '4:4', 'FIRST', 'FILL', '!FILL'].map((c) => (
+                <option key={c} value={c}>{c}</option>
+              ))}
             </select>
           </label>
         </div>

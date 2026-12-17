@@ -1,23 +1,60 @@
 #include "seq_engine.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "driver/gptimer.h"
 #include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/portmacro.h"
 #include "freertos/task.h"
+#include "project_store.h"
+
+#define SC_LIVE_PATTERNS 8u
+
+typedef struct {
+    sc_track_t    tracks[SC_MAX_TRACKS];
+    sc_midi_lfo_t lfos[SC_MAX_TRACKS][SC_LFOS_PER_TRACK];
+    uint8_t       initialized;
+} sc_pattern_slot_t;
 
 static const char *TAG = "sc_seq";
 
-static sc_midi_ring_t   *s_tx_ring = NULL;
-static sc_midi_ring_t   *s_rx_ring = NULL;
-static sc_midi_ring_t   *s_sysex_rx_ring = NULL;
-static TaskHandle_t      s_rt_task = NULL;
-static gptimer_handle_t  s_gptimer = NULL;
-static sc_sequencer_t    s_seq;
-static portMUX_TYPE      s_seq_mux = portMUX_INITIALIZER_UNLOCKED;
+static sc_midi_ring_t    *s_tx_ring = NULL;
+static sc_midi_ring_t    *s_rx_ring = NULL;
+static sc_midi_ring_t    *s_sysex_rx_ring = NULL;
+static TaskHandle_t       s_rt_task = NULL;
+static gptimer_handle_t   s_gptimer = NULL;
+static sc_sequencer_t     s_seq;
+static sc_pattern_slot_t *s_pat_bank = NULL;
+static uint8_t            s_bank_loaded_idx = 0u;
+static portMUX_TYPE       s_seq_mux = portMUX_INITIALIZER_UNLOCKED;
+
+static void sync_pattern_bank_locked(void) {
+    if (!s_pat_bank || !s_seq.pattern_change_pending) return;
+    s_seq.pattern_change_pending = 0u;
+    uint8_t next_idx = s_seq.active_pattern % SC_LIVE_PATTERNS;
+    if (next_idx == s_bank_loaded_idx) return;
+
+    /* Save outgoing active pattern */
+    memcpy(s_pat_bank[s_bank_loaded_idx].tracks, s_seq.tracks, sizeof(s_seq.tracks));
+    memcpy(s_pat_bank[s_bank_loaded_idx].lfos, s_seq.lfos, sizeof(s_seq.lfos));
+    s_pat_bank[s_bank_loaded_idx].initialized = 1u;
+
+    /* Load incoming pattern (or start blank keeping channel routing if never used) */
+    if (s_pat_bank[next_idx].initialized) {
+        memcpy(s_seq.tracks, s_pat_bank[next_idx].tracks, sizeof(s_seq.tracks));
+        memcpy(s_seq.lfos, s_pat_bank[next_idx].lfos, sizeof(s_seq.lfos));
+    } else {
+        for (uint8_t t = 0; t < SC_MAX_TRACKS; ++t) {
+            sc_sequencer_clear_track(&s_seq, t);
+        }
+    }
+    memset(s_seq.last_cc_val, 0xFF, sizeof(s_seq.last_cc_val));
+    s_bank_loaded_idx = next_idx;
+}
 
 static uint64_t calc_alarm_us(uint16_t bpm_x10) {
     if (bpm_x10 < 200u) bpm_x10 = 200u;
@@ -72,6 +109,7 @@ static void seq_rt_task(void *arg) {
         portENTER_CRITICAL(&s_seq_mux);
         drain_usb_midi_rx();
         sc_sequencer_tick(&s_seq, s_tx_ring);
+        sync_pattern_bank_locked();
         portEXIT_CRITICAL(&s_seq_mux);
     }
 }
@@ -81,6 +119,16 @@ void sc_seq_init(sc_midi_ring_t *tx_ring, sc_midi_ring_t *rx_ring, sc_midi_ring_
     s_rx_ring = rx_ring;
     s_sysex_rx_ring = sysex_rx_ring;
     sc_sequencer_init(&s_seq);
+    s_pat_bank = (sc_pattern_slot_t *)heap_caps_calloc(SC_LIVE_PATTERNS, sizeof(sc_pattern_slot_t),
+                                                       MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!s_pat_bank) {
+        s_pat_bank = (sc_pattern_slot_t *)calloc(SC_LIVE_PATTERNS, sizeof(sc_pattern_slot_t));
+    }
+    if (s_pat_bank) {
+        memcpy(s_pat_bank[0].tracks, s_seq.tracks, sizeof(s_seq.tracks));
+        memcpy(s_pat_bank[0].lfos, s_seq.lfos, sizeof(s_seq.lfos));
+        s_pat_bank[0].initialized = 1u;
+    }
 
     /* Pin real-time sequencer loop exclusively to Core 1 at priority 22 */
     xTaskCreatePinnedToCore(seq_rt_task, "seq_rt", 6144, NULL, 22, &s_rt_task, 1);
@@ -284,6 +332,84 @@ void sc_seq_dispatch_frame(const sc_frame_header_t *hdr, const uint8_t *payload)
                 sc_sequencer_set_cc_point(&s_seq, payload[0], payload[1], payload[2],
                                           tick, payload[7], payload[8] != 0u);
                 portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_PATTERN_SELECT:
+            if (payload && hdr->payload_len >= 1u) {
+                bool immediate = (hdr->payload_len >= 2u && payload[1] != 0u);
+                portENTER_CRITICAL(&s_seq_mux);
+                sc_sequencer_queue_pattern(&s_seq, payload[0], immediate);
+                sync_pattern_bank_locked();
+                portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_SONG_CONFIG:
+            if (payload && hdr->payload_len >= 2u) {
+                uint8_t mode = payload[0] ? 1u : 0u;
+                uint8_t len  = payload[1];
+                if (len > SC_MAX_SONG_STEPS) len = SC_MAX_SONG_STEPS;
+                if (hdr->payload_len >= (uint16_t)(2u + (uint16_t)len * 3u)) {
+                    portENTER_CRITICAL(&s_seq_mux);
+                    s_seq.song_mode        = mode;
+                    s_seq.song_len         = len;
+                    s_seq.song_pos         = 0u;
+                    s_seq.song_rep_counter = 0u;
+                    for (uint8_t i = 0; i < len; ++i) {
+                        s_seq.song[i].pattern_idx = payload[2u + i * 3u];
+                        s_seq.song[i].repeats     = payload[3u + i * 3u];
+                        s_seq.song[i].mute_mask   = payload[4u + i * 3u];
+                    }
+                    if (mode && len > 0u) {
+                        s_seq.queued_pattern = 0xFFu;
+                        if (s_seq.song[0].pattern_idx != s_seq.active_pattern) {
+                            s_seq.active_pattern         = s_seq.song[0].pattern_idx;
+                            s_seq.pattern_change_pending = 1u;
+                            sync_pattern_bank_locked();
+                        }
+                    }
+                    portEXIT_CRITICAL(&s_seq_mux);
+                }
+            }
+            break;
+
+        case SC_MSG_PROJECT_SAVE:
+            if (payload && hdr->payload_len >= 1u) {
+                uint8_t slot = payload[0];
+                sc_sequencer_t *snap = (sc_sequencer_t *)heap_caps_malloc(sizeof(sc_sequencer_t),
+                                                                          MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (!snap) snap = (sc_sequencer_t *)malloc(sizeof(sc_sequencer_t));
+                if (snap) {
+                    portENTER_CRITICAL(&s_seq_mux);
+                    memcpy(snap, &s_seq, sizeof(sc_sequencer_t));
+                    portEXIT_CRITICAL(&s_seq_mux);
+                    sc_store_save_project(slot, snap);
+                    free(snap);
+                }
+            }
+            break;
+
+        case SC_MSG_PROJECT_LOAD:
+            if (payload && hdr->payload_len >= 1u) {
+                uint8_t slot = payload[0];
+                sc_sequencer_t *tmp = (sc_sequencer_t *)heap_caps_calloc(1, sizeof(sc_sequencer_t),
+                                                                         MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                if (!tmp) tmp = (sc_sequencer_t *)calloc(1, sizeof(sc_sequencer_t));
+                if (tmp && sc_store_load_project(slot, tmp)) {
+                    uint16_t new_bpm = tmp->bpm_x10;
+                    portENTER_CRITICAL(&s_seq_mux);
+                    s_seq.bpm_x10            = tmp->bpm_x10;
+                    s_seq.active_preset_slot = tmp->active_preset_slot;
+                    s_seq.song_len           = tmp->song_len;
+                    memcpy(s_seq.song, tmp->song, sizeof(s_seq.song));
+                    memcpy(s_seq.lfos, tmp->lfos, sizeof(s_seq.lfos));
+                    memcpy(s_seq.tracks, tmp->tracks, sizeof(s_seq.tracks));
+                    memset(s_seq.last_cc_val, 0xFF, sizeof(s_seq.last_cc_val));
+                    portEXIT_CRITICAL(&s_seq_mux);
+                    sc_seq_set_bpm_x10(new_bpm);
+                }
+                free(tmp);
             }
             break;
 

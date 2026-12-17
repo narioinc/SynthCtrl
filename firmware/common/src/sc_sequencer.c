@@ -141,6 +141,7 @@ void sc_sequencer_init(sc_sequencer_t *seq) {
     sc_presets_init_defaults(seq->presets);
     seq->prng_state        = 0x53435452u;
     seq->bpm_x10           = 1200u; /* 120.0 BPM */
+    seq->queued_pattern    = 0xFFu;
     seq->send_midi_clock   = 1u;
     seq->quantize_div_ticks = SC_TICKS_PER_16TH;
 
@@ -386,20 +387,43 @@ void sc_sequencer_tick(sc_sequencer_t *seq, sc_midi_ring_t *out_ring) {
         }
     }
 
-    /* 5. Song Mode advancement on master bar wrap (Track 0 length) */
-    if (seq->song_mode && seq->song_len > 0u) {
-        uint32_t master_len = (uint32_t)seq->tracks[0].length_steps *
-                              clk_div_step_ticks((sc_clk_div_t)seq->tracks[0].clk_div);
-        if (master_len > 0u && ((tick + 1u) % master_len) == 0u) {
+    /* 5. Bar-quantized pattern queueing & Song Mode advancement (Track 0 master length) */
+    uint32_t master_len = (uint32_t)seq->tracks[0].length_steps *
+                          clk_div_step_ticks((sc_clk_div_t)seq->tracks[0].clk_div);
+    if (master_len > 0u && ((tick + 1u) % master_len) == 0u) {
+        if (seq->queued_pattern != 0xFFu) {
+            seq->active_pattern         = seq->queued_pattern;
+            seq->queued_pattern         = 0xFFu;
+            seq->pattern_change_pending = 1u;
+            seq->song_mode              = 0u;
+        } else if (seq->song_mode && seq->song_len > 0u) {
             seq->song_rep_counter++;
             uint8_t reps = seq->song[seq->song_pos].repeats;
             if (reps == 0u) reps = 1u;
             if (seq->song_rep_counter >= reps) {
                 seq->song_rep_counter = 0u;
                 seq->song_pos = (uint8_t)((seq->song_pos + 1u) % seq->song_len);
-                seq->active_pattern = seq->song[seq->song_pos].pattern_idx;
+                uint8_t next_pat = seq->song[seq->song_pos].pattern_idx;
+                if (next_pat != seq->active_pattern) {
+                    seq->active_pattern         = next_pat;
+                    seq->pattern_change_pending = 1u;
+                }
             }
         }
+    }
+}
+
+void sc_sequencer_queue_pattern(sc_sequencer_t *seq, uint8_t pattern_idx, bool immediate) {
+    if (!seq || pattern_idx >= SC_MAX_PATTERNS) return;
+    if (immediate || !seq->playing) {
+        if (pattern_idx != seq->active_pattern) {
+            seq->active_pattern         = pattern_idx;
+            seq->pattern_change_pending = 1u;
+        }
+        seq->queued_pattern = 0xFFu;
+        seq->song_mode      = 0u;
+    } else {
+        seq->queued_pattern = pattern_idx;
     }
 }
 
