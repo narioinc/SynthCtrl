@@ -13,7 +13,7 @@ SynthCtrl targets the **[Waveshare ESP32-P4-WIFI6-DEV-KIT](https://docs.waveshar
 | Subsystem | Hardware | Role |
 |---|---|---|
 | **Main Sequencer MCU** | ESP32-P4 (`ESP32-P4NRW32X`, 16 MB Flash, 32 MB PSRAM) | Real-time 480 PPQN 8-track sequencer + USB Host MIDI |
-| **Radio & UI MCU** | ESP32-C6 (`ESP32-C6FH8`, 8 MB Flash) | Wi-Fi 6 SoftAP/STA, Embedded JS Web UI, BLE-MIDI, OTA |
+| **Radio & UI MCU** | ESP32-C6 (`ESP32-C6FH8`, 8 MB Flash) | Wi-Fi 6 (STA-first + Captive Portal), Embedded JS Web UI, OTA |
 | **Synth Connection** | ESP32-P4 USB 2.0 OTG Port | USB Host MIDI (M-VAVE FM-1, USB hubs, controllers) |
 | **USB Flashing #1 (P4)** | Onboard Type-C UART (CH343P) | Flashing & serial monitor for ESP32-P4 + 5V board power |
 | **USB Flashing #2 (C6)** | Dedicated ESP32-C6 UART Pads (`U0TXD`/`U0RXD`) | Independent flashing & serial monitor for ESP32-C6 |

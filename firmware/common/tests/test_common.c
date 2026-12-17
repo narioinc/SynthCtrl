@@ -178,6 +178,39 @@ static void test_conditional_triggers_and_fill(void) {
     assert(hits == 1);
 }
 
+static void test_midi_lfo_and_panic(void) {
+    sc_sequencer_t seq;
+    sc_midi_ring_t ring;
+    sc_sequencer_init(&seq);
+    sc_midi_ring_init(&ring);
+    seq.send_midi_clock = 0u;
+
+    sc_midi_lfo_t lfo = {
+        .enabled = 1u, .wave = SC_LFO_SINE, .cc_num = 74u,
+        .depth = 32u, .offset = 64u, .period_ticks = 320u
+    };
+    assert(sc_sequencer_set_lfo(&seq, 0u, 0u, &lfo));
+    sc_sequencer_play(&seq, &ring);
+
+    int lfo_ccs = 0;
+    for (uint32_t t = 0; t < 320u; ++t) {
+        sc_sequencer_tick(&seq, &ring);
+        sc_usb_midi_pkt_t p;
+        while (sc_midi_ring_pop(&ring, &p)) {
+            if (p.midi[0] == 0xB0u && p.midi[1] == 74u) lfo_ccs++;
+        }
+    }
+    assert(lfo_ccs > 10);
+
+    sc_sequencer_panic(&seq, &ring);
+    int panic_msgs = 0;
+    sc_usb_midi_pkt_t p;
+    while (sc_midi_ring_pop(&ring, &p)) {
+        if ((p.midi[0] & 0xF0u) == 0xB0u && p.midi[1] == 123u) panic_msgs++;
+    }
+    assert(panic_msgs == 16);
+}
+
 int main(void) {
     test_protocol_roundtrip();
     test_lockfree_ringbuf();
@@ -185,6 +218,7 @@ int main(void) {
     test_polyphonic_chords_and_ratchets();
     test_cc_interpolation_and_euclidean_and_scale();
     test_conditional_triggers_and_fill();
+    test_midi_lfo_and_panic();
     printf("All SynthCtrl Phase 2 sequencer & common tests passed (v%s, proto v%d)\n",
            SC_FW_VERSION_STR, SC_PROTOCOL_VERSION);
     return 0;

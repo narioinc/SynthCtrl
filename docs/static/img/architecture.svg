@@ -35,14 +35,14 @@
   <!-- ESP32-C6 Node -->
   <rect x="276" y="48" width="210" height="284" rx="12" fill="#1b1430" stroke="#a855f7" stroke-width="1.8"/>
   <text x="294" y="78" font-family="system-ui, sans-serif" font-size="15" font-weight="800" fill="#f8fafc">ESP32-C6FH8 (8MB)</text>
-  <text x="294" y="96" font-family="ui-monospace, monospace" font-size="10" fill="#c084fc">Wi-Fi 6 · BLE 5 · LittleFS</text>
+  <text x="294" y="96" font-family="ui-monospace, monospace" font-size="10" fill="#c084fc">Wi-Fi 6 · STA / AP</text>
   <line x1="294" y1="110" x2="468" y2="110" stroke="#3b2660"/>
   <rect x="294" y="124" width="174" height="34" rx="6" fill="#120d21" stroke="#6d28d9"/>
-  <text x="306" y="145" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">SoftAP + STA + mDNS</text>
+  <text x="306" y="145" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">STA-First + AP</text>
   <rect x="294" y="168" width="174" height="34" rx="6" fill="#120d21" stroke="#6d28d9"/>
   <text x="306" y="189" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">Gzipped JS Web UI</text>
   <rect x="294" y="212" width="174" height="34" rx="6" fill="#120d21" stroke="#6d28d9"/>
-  <text x="306" y="233" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">BLE-MIDI Bridge</text>
+  <text x="306" y="233" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">Captive Portal DNS</text>
   <rect x="294" y="256" width="174" height="34" rx="6" fill="#120d21" stroke="#6d28d9"/>
   <text x="306" y="277" font-family="ui-monospace, monospace" font-size="11" fill="#e9d5ff">Dual-Chip OTA Mgr</text>
   <text x="294" y="316" font-family="ui-monospace, monospace" font-size="10" fill="#94a3b8">USB #2: C6 UART Pads</text>

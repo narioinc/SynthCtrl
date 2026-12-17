@@ -18,10 +18,10 @@
 
 ## Highlights
 
-- **Zero Desktop Software**: Power on the Waveshare `ESP32-P4-WIFI6-DEV-KIT`, join the `SynthCtrl` Wi-Fi network (or your home Wi-Fi via `http://synthctrl.local`), and open the full embedded JavaScript sequencer directly in any phone, tablet, or laptop browser.
-- **Tight Timing, Zero-Latency Dual-MCU Split**:
-  - **ESP32-P4** (Core 1 dedicated at 480 PPQN via hardware `gptimer`, zero heap allocations, lock-free SPSC ring buffer to Core 0 USB Host MIDI) drives your synth over its native USB Host OTG port.
-  - **ESP32-C6** handles Wi-Fi 6, BLE 5 MIDI, the embedded Web UI, WebSocket state sync, and GitHub Releases OTA—never interfering with P4's real-time MIDI clock.
+- **Zero Desktop Software & Smart Wi-Fi**: Connects directly to your saved home Wi-Fi in **STA mode** on boot; if no network is saved or connection fails, it automatically starts the `SynthCtrl` SoftAP with a **Captive Portal** so you can configure Wi-Fi from any phone, tablet, or laptop browser.
+- **Tight Timing, Zero-Latency Dual-MCU Split (Pure USB Host MIDI)**:
+  - **ESP32-P4** (Core 1 dedicated at 480 PPQN via hardware `gptimer`, zero heap allocations, lock-free SPSC ring buffer to Core 0 USB Host MIDI) drives **any class-compliant USB-MIDI synth** with zero wireless-MIDI latency.
+  - **ESP32-C6FH8** handles Wi-Fi 6 (STA-first + Captive Portal fallback), the embedded Web UI, WebSocket state sync, and GitHub Releases OTA—never interfering with P4's real-time MIDI clock.
 - **8 Independent Tracks (1 MIDI Channel Each)**:
   - Run up to **8 simultaneous tracks** (defaulting to MIDI Channels 1–8, remappable 1–16), each with its own independent sequencer, pattern length, clock division, swing, and CC automation lanes.
 - **Seamless Piano Roll ↔ 8×8 Pad Matrix Switching**:
@@ -48,7 +48,7 @@ SynthCtrl/
 ├── firmware/
 │   ├── common/          # Shared binary SDIO protocol (CRC16), lock-free ring buffer, 8-track & 8-slot preset model
 │   ├── p4/              # ESP32-P4 ESP-IDF firmware (Core 1 480 PPQN sequencer + Core 0 USB Host MIDI)
-│   └── c6/              # ESP32-C6 ESP-IDF firmware (Wi-Fi SoftAP/STA, Web UI server, WebSocket, BLE-MIDI, OTA)
+│   └── c6/              # ESP32-C6 ESP-IDF firmware (STA-first Wi-Fi + Captive Portal, Web UI server, WebSocket, OTA)
 ├── docs/                # Docusaurus documentation site (published to GitHub Pages)
 ├── tools/               # Dual-USB flash helper scripts (flash_p4.sh, flash_c6.sh)
 └── .github/workflows/   # CI, Docusaurus GitHub Pages deploy, and Dual-MCU GitHub Releases pipeline

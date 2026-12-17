@@ -87,7 +87,7 @@
       <text x="14" y="88" fill="#f9a8d4">+6 USER SYNTH SLOTS (8 PRESETS)</text>
 
       <rect x="300" y="70" width="158" height="27" rx="6" fill="#182238" stroke="#64748b" stroke-opacity="0.6"/>
-      <text x="314" y="88" fill="#cbd5e1">USB HOST + BLE</text>
+      <text x="314" y="88" fill="#cbd5e1">USB HOST + LFOs</text>
     </g>
 
     <!-- Hardware Architecture Cards -->

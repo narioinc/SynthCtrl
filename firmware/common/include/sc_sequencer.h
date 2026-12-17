@@ -39,8 +39,29 @@ typedef enum {
 typedef enum {
     SC_CLOCK_INTERNAL = 0,
     SC_CLOCK_EXTERNAL_USB,
-    SC_CLOCK_EXTERNAL_BLE,
 } sc_clock_source_t;
+
+#define SC_LFOS_PER_TRACK 2u
+
+typedef enum {
+    SC_LFO_OFF = 0,
+    SC_LFO_SINE,
+    SC_LFO_TRI,
+    SC_LFO_SAW,
+    SC_LFO_SQUARE,
+    SC_LFO_SH,
+} sc_lfo_wave_t;
+
+typedef struct {
+    uint8_t  enabled;
+    uint8_t  wave;       /* sc_lfo_wave_t */
+    uint8_t  cc_num;     /* 0..127 */
+    uint8_t  depth;      /* 0..63 (+/- around offset) */
+    uint8_t  offset;     /* 0..127 center value */
+    uint16_t period_ticks; /* cycle length in 480 PPQN ticks (e.g. 1920 = 1 bar) */
+    uint8_t  last_val;   /* duplicate suppression */
+    uint8_t  sh_val;     /* latched S&H value */
+} sc_midi_lfo_t;
 
 typedef struct {
     uint8_t pattern_idx;
@@ -72,6 +93,7 @@ typedef struct {
     sc_song_row_t     song[SC_MAX_SONG_STEPS];
 
     uint8_t           last_cc_val[SC_MAX_TRACKS][SC_MAX_CC_LANES];
+    sc_midi_lfo_t     lfos[SC_MAX_TRACKS][SC_LFOS_PER_TRACK];
     uint32_t          track_cycle[SC_MAX_TRACKS];
     uint32_t          prng_state;
 
@@ -102,6 +124,13 @@ void sc_sequencer_play(sc_sequencer_t *seq, sc_midi_ring_t *out_ring);
 void sc_sequencer_stop(sc_sequencer_t *seq, sc_midi_ring_t *out_ring);
 void sc_sequencer_continue(sc_sequencer_t *seq, sc_midi_ring_t *out_ring);
 void sc_sequencer_set_fill(sc_sequencer_t *seq, bool active);
+
+/** Emit CC 123 (All Notes Off) on all 16 MIDI channels and clear active voice slots. */
+void sc_sequencer_panic(sc_sequencer_t *seq, sc_midi_ring_t *out_ring);
+
+/** Configure a per-track BPM-synced MIDI LFO (works with any USB-MIDI synth CC). */
+bool sc_sequencer_set_lfo(sc_sequencer_t *seq, uint8_t track_idx, uint8_t lfo_idx,
+                          const sc_midi_lfo_t *cfg);
 
 /** Note & CC editing APIs (zero heap allocation). */
 int  sc_sequencer_add_note(sc_sequencer_t *seq, uint8_t track_idx, const sc_note_event_t *ev);

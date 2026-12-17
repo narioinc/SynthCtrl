@@ -1,6 +1,6 @@
 import { useState } from 'preact/hooks';
 import { MidiPresetSlot, createFactoryPreset } from '../state/presets';
-import { TrackState } from '../state/store';
+import { LfoConfig, LfoWave, TrackState } from '../state/store';
 
 interface SynthPresetsProps {
   presets: MidiPresetSlot[];
@@ -8,6 +8,7 @@ interface SynthPresetsProps {
   track: TrackState;
   onSelectSlot: (slotId: number) => void;
   onUpdatePreset: (slotId: number, updated: MidiPresetSlot) => void;
+  onUpdateLfo: (lfoIdx: 0 | 1, cfg: LfoConfig) => void;
   onSendCC: (ccNum: number, val: number) => void;
 }
 
@@ -53,6 +54,7 @@ export function SynthPresets({
   track,
   onSelectSlot,
   onUpdatePreset,
+  onUpdateLfo,
   onSendCC,
 }: SynthPresetsProps) {
   const [editing, setEditing] = useState(false);
@@ -166,6 +168,70 @@ export function SynthPresets({
                     />
                   </div>
                 )}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {/* Universal Per-Track MIDI LFOs (2 per track, BPM-synced on ESP32-P4 Core 1) */}
+      <div class="panel">
+        <div class="toolbar">
+          <span class="pill" style="color:var(--violet)">BUILT-IN MIDI LFOs · TRACK {track.id + 1} (ANY USB-MIDI CC)</span>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:10px">
+          {([0, 1] as const).map((idx) => {
+            const lfo = track.lfos[idx];
+            return (
+              <div key={idx} class="knob-card" style="align-items:stretch;padding:12px">
+                <div class="toolbar" style="margin-bottom:8px">
+                  <span style="font-weight:700;font-size:12px">LFO {idx + 1}</span>
+                  <button
+                    class={`btn ${lfo.enabled ? 'active' : ''}`}
+                    style="padding:3px 9px;font-size:11px"
+                    onClick={() => onUpdateLfo(idx, { ...lfo, enabled: !lfo.enabled })}
+                  >
+                    {lfo.enabled ? 'ON' : 'OFF'}
+                  </button>
+                  <select
+                    class="select"
+                    value={lfo.wave}
+                    onChange={(e) => onUpdateLfo(idx, { ...lfo, wave: Number((e.target as HTMLSelectElement).value) as LfoWave })}
+                  >
+                    <option value={1}>Sine</option>
+                    <option value={2}>Triangle</option>
+                    <option value={3}>Saw</option>
+                    <option value={4}>Square</option>
+                    <option value={5}>Sample &amp; Hold</option>
+                  </select>
+                  <select
+                    class="select"
+                    value={lfo.periodTicks}
+                    onChange={(e) => onUpdateLfo(idx, { ...lfo, periodTicks: Number((e.target as HTMLSelectElement).value) })}
+                  >
+                    <option value={480}>1/4 Note</option>
+                    <option value={960}>1/2 Note</option>
+                    <option value={1920}>1 Bar</option>
+                    <option value={3840}>2 Bars</option>
+                    <option value={7680}>4 Bars</option>
+                  </select>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;font-size:11px">
+                  <label>
+                    CC#
+                    <input class="input" type="number" min={0} max={127} value={lfo.ccNum} style="width:48px;margin-left:4px"
+                      onInput={(e) => onUpdateLfo(idx, { ...lfo, ccNum: Number((e.target as HTMLInputElement).value) & 0x7f })} />
+                  </label>
+                  <label style="flex:1">
+                    Depth {lfo.depth}
+                    <input type="range" min={0} max={63} value={lfo.depth} style="width:100%"
+                      onInput={(e) => onUpdateLfo(idx, { ...lfo, depth: Number((e.target as HTMLInputElement).value) })} />
+                  </label>
+                  <label style="flex:1">
+                    Center {lfo.offset}
+                    <input type="range" min={0} max={127} value={lfo.offset} style="width:100%"
+                      onInput={(e) => onUpdateLfo(idx, { ...lfo, offset: Number((e.target as HTMLInputElement).value) })} />
+                  </label>
+                </div>
               </div>
             );
           })}

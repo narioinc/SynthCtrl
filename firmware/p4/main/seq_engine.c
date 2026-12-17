@@ -130,7 +130,6 @@ void sc_seq_dispatch_frame(const sc_frame_header_t *hdr, const uint8_t *payload)
 
     switch ((sc_msg_type_t)hdr->type) {
         case SC_MSG_LIVE_MIDI:
-        case SC_MSG_BLE_MIDI_RX:
             if (payload && hdr->payload_len >= 4u && s_tx_ring) {
                 uint16_t count = hdr->payload_len / 4u;
                 for (uint16_t i = 0; i < count; ++i) {
@@ -139,6 +138,12 @@ void sc_seq_dispatch_frame(const sc_frame_header_t *hdr, const uint8_t *payload)
                     sc_midi_ring_push(s_tx_ring, pkt);
                 }
             }
+            break;
+
+        case SC_MSG_MIDI_PANIC:
+            portENTER_CRITICAL(&s_seq_mux);
+            sc_sequencer_panic(&s_seq, s_tx_ring);
+            portEXIT_CRITICAL(&s_seq_mux);
             break;
 
         case SC_MSG_TRANSPORT_PLAY:
@@ -195,6 +200,79 @@ void sc_seq_dispatch_frame(const sc_frame_header_t *hdr, const uint8_t *payload)
                 sc_sequencer_generate_euclidean(&s_seq, payload[0], payload[1],
                                                 payload[2], payload[3], payload[4],
                                                 payload[5], SC_TICKS_PER_16TH / 2u);
+                portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_LFO_CONFIG:
+            if (payload && hdr->payload_len >= 9u && payload[0] < SC_MAX_TRACKS && payload[1] < SC_LFOS_PER_TRACK) {
+                uint16_t period = 1920u;
+                memcpy(&period, payload + 7u, 2u);
+                sc_midi_lfo_t cfg = {
+                    .enabled      = payload[2] ? 1u : 0u,
+                    .wave         = payload[3],
+                    .cc_num       = payload[4] & 0x7Fu,
+                    .depth        = payload[5] > 63u ? 63u : payload[5],
+                    .offset       = payload[6] & 0x7Fu,
+                    .period_ticks = period,
+                };
+                portENTER_CRITICAL(&s_seq_mux);
+                sc_sequencer_set_lfo(&s_seq, payload[0], payload[1], &cfg);
+                portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_TRACK_CONFIG:
+            if (payload && hdr->payload_len >= 5u && payload[0] < SC_MAX_TRACKS) {
+                portENTER_CRITICAL(&s_seq_mux);
+                sc_track_t *trk = &s_seq.tracks[payload[0]];
+                trk->midi_channel = payload[1] & 0x0Fu;
+                trk->length_steps = (payload[2] >= 1u && payload[2] <= SC_MAX_STEPS) ? payload[2] : 16u;
+                trk->swing_pct    = (payload[3] >= 50u && payload[3] <= 75u) ? payload[3] : 50u;
+                trk->clk_div      = payload[4];
+                if (hdr->payload_len >= 7u && payload[5] != 0xFFu && s_tx_ring) {
+                    /* Send Bank Select (CC 0) + Program Change immediately if specified */
+                    trk->bank_msb    = payload[5] & 0x7Fu;
+                    trk->program_num = payload[6] & 0x7Fu;
+                    uint8_t ch = trk->midi_channel;
+                    sc_midi_ring_push(s_tx_ring, sc_midi_make_3b(0, (uint8_t)(0xB0u | ch), 0u, trk->bank_msb));
+                    sc_usb_midi_pkt_t pc = { .cin_cable = 0x0Cu, .midi = { (uint8_t)(0xC0u | ch), trk->program_num, 0u } };
+                    sc_midi_ring_push(s_tx_ring, pc);
+                }
+                portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_NOTE_UPSERT:
+            if (payload && hdr->payload_len >= 13u && payload[0] < SC_MAX_TRACKS) {
+                uint32_t start_tick = 0;
+                uint16_t gate_ticks = 120u;
+                memcpy(&start_tick, payload + 1u, 4u);
+                memcpy(&gate_ticks, payload + 5u, 2u);
+                sc_note_event_t ev = {
+                    .start_tick   = start_tick,
+                    .gate_ticks   = gate_ticks,
+                    .micro_offset = (int8_t)payload[7],
+                    .pitch        = payload[8] & 0x7Fu,
+                    .velocity     = payload[9] & 0x7Fu,
+                    .probability  = payload[10] > 100u ? 100u : payload[10],
+                    .ratchet      = (payload[11] >= 1u && payload[11] <= 8u) ? payload[11] : 1u,
+                    .condition    = payload[12],
+                    .active       = 1u,
+                };
+                portENTER_CRITICAL(&s_seq_mux);
+                sc_sequencer_add_note(&s_seq, payload[0], &ev);
+                portEXIT_CRITICAL(&s_seq_mux);
+            }
+            break;
+
+        case SC_MSG_CC_POINT_SET:
+            if (payload && hdr->payload_len >= 9u && payload[0] < SC_MAX_TRACKS) {
+                uint32_t tick = 0;
+                memcpy(&tick, payload + 3u, 4u);
+                portENTER_CRITICAL(&s_seq_mux);
+                sc_sequencer_set_cc_point(&s_seq, payload[0], payload[1], payload[2],
+                                          tick, payload[7], payload[8] != 0u);
                 portEXIT_CRITICAL(&s_seq_mux);
             }
             break;

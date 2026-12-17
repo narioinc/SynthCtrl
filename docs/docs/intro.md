@@ -10,8 +10,8 @@ sidebar_position: 1
 
 It pairs two specialized RISC-V microcontrollers so you get **rock-solid hardware MIDI timing** and a **modern browser-based Piano Roll + 8×8 Pad UI** with **zero desktop software required**:
 
-- **ESP32-P4** runs the dedicated real-time 8-track sequencer at **480 PPQN** and drives your synth directly over its **USB Host OTG** port.
-- **ESP32-C6** hosts Wi-Fi 6, BLE 5 MIDI, the embedded JavaScript Web UI, WebSocket live control, and GitHub Releases OTA updates.
+- **ESP32-P4** runs the dedicated real-time 8-track sequencer at **480 PPQN** (with CC automation & 2 MIDI LFOs per track) and drives **any class-compliant USB-MIDI synth** directly over its **USB Host OTG** port—no BLE-MIDI latency.
+- **ESP32-C6FH8** connects to your saved Wi-Fi in **STA mode** on boot (falling back automatically to SoftAP + **Captive Portal** if connection fails) and hosts the embedded JavaScript Web UI, WebSocket live control, and GitHub Releases OTA.
 
 ## Primary Use Case
 

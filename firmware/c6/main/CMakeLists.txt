@@ -3,6 +3,7 @@ idf_component_register(
         "main.c"
         "link_sdio_slave.c"
         "ota_manager.c"
+        "wifi_manager.c"
     INCLUDE_DIRS
         "."
     REQUIRES

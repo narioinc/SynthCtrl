@@ -6,6 +6,8 @@ import {
 } from './protocol/scProtocol';
 import {
   AppState,
+  CcLaneState,
+  LfoConfig,
   NOTE_NAMES,
   NoteEvent,
   SCALES,
@@ -22,6 +24,7 @@ import { FirmwareView } from './components/FirmwareView';
 
 export function App() {
   const [state, setState] = useState<AppState>(() => createInitialState());
+  const undoStackRef = useRef<NoteEvent[][]>([]);
   const transportRef = useRef<SynthCtrlTransport | null>(null);
   const tapTimesRef = useRef<number[]>([]);
 
@@ -110,8 +113,63 @@ export function App() {
     });
   };
 
-  const updateTrackNotes = (notes: NoteEvent[]) => {
+  const updateTrackNotes = (notes: NoteEvent[], pushUndo = true) => {
+    if (pushUndo) {
+      undoStackRef.current = [...undoStackRef.current.slice(-19), activeTrack.notes];
+    }
     patchTrack(state.activeTrack, { notes });
+  };
+
+  const handleUndo = () => {
+    const prev = undoStackRef.current.pop();
+    if (prev) updateTrackNotes(prev, false);
+  };
+
+  const handlePanic = () => {
+    transportRef.current?.send(SC_MSG.MIDI_PANIC);
+  };
+
+  const handleDoubleLength = () => {
+    const curLen = activeTrack.lengthSteps;
+    if (curLen >= 64) return;
+    const nextLen = Math.min(64, curLen * 2);
+    const duped = activeTrack.notes.map((n) => ({
+      ...n,
+      id: nextUid(),
+      startStep: n.startStep + curLen,
+    }));
+    patchTrack(state.activeTrack, { lengthSteps: nextLen, notes: [...activeTrack.notes, ...duped] });
+  };
+
+  const handleUpdateCcLane = (lane: CcLaneState, stepIdx?: number, val?: number) => {
+    patchTrack(state.activeTrack, { ccLane: lane });
+    if (stepIdx !== undefined && val !== undefined) {
+      const buf = new Uint8Array(9);
+      const dv = new DataView(buf.buffer);
+      buf[0] = state.activeTrack;
+      buf[1] = 0; // lane 0
+      buf[2] = lane.ccNum & 0x7f;
+      dv.setUint32(3, stepIdx * 120, true);
+      buf[7] = val & 0x7f;
+      buf[8] = lane.interpolate ? 1 : 0;
+      transportRef.current?.send(SC_MSG.CC_POINT_SET, buf);
+    }
+  };
+
+  const handleUpdateLfo = (lfoIdx: 0 | 1, cfg: LfoConfig) => {
+    const nextLfos: [LfoConfig, LfoConfig] = lfoIdx === 0 ? [cfg, activeTrack.lfos[1]] : [activeTrack.lfos[0], cfg];
+    patchTrack(state.activeTrack, { lfos: nextLfos });
+    const buf = new Uint8Array(9);
+    const dv = new DataView(buf.buffer);
+    buf[0] = state.activeTrack;
+    buf[1] = lfoIdx;
+    buf[2] = cfg.enabled ? 1 : 0;
+    buf[3] = cfg.wave;
+    buf[4] = cfg.ccNum & 0x7f;
+    buf[5] = Math.min(63, cfg.depth);
+    buf[6] = cfg.offset & 0x7f;
+    dv.setUint16(7, cfg.periodTicks, true);
+    transportRef.current?.send(SC_MSG.LFO_CONFIG, buf);
   };
 
   const sendLiveNote = (pitch: number, vel: number, on: boolean, chOverride?: number) => {
@@ -188,6 +246,12 @@ export function App() {
           onPointerUp={() => setState((s) => ({ ...s, fillActive: false }))}
         >
           FILL
+        </button>
+        <button class="btn" title="All Notes Off (CC 123 on all 16 channels)" onClick={handlePanic}>
+          PANIC
+        </button>
+        <button class="btn" title="Undo last note edit" onClick={handleUndo}>
+          UNDO
         </button>
 
         <div style="display:flex;align-items:center;gap:4px">
@@ -295,6 +359,8 @@ export function App() {
                 scaleRoot={state.scaleRoot}
                 scaleName={state.scaleName}
                 onUpdateNotes={updateTrackNotes}
+                onUpdateCcLane={handleUpdateCcLane}
+                onDoubleLength={handleDoubleLength}
                 onLiveNote={sendLiveNote}
               />
             ) : (
@@ -320,6 +386,7 @@ export function App() {
             track={activeTrack}
             onSelectSlot={(slotId) => setState((s) => ({ ...s, activePresetSlot: slotId }))}
             onUpdatePreset={updatePreset}
+            onUpdateLfo={handleUpdateLfo}
             onSendCC={sendLiveCC}
           />
         )}

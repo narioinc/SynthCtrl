@@ -194,6 +194,76 @@ void sc_sequencer_set_fill(sc_sequencer_t *seq, bool active) {
     seq->fill_active = active ? 1u : 0u;
 }
 
+void sc_sequencer_panic(sc_sequencer_t *seq, sc_midi_ring_t *out_ring) {
+    flush_all_notes_off(seq, out_ring);
+    if (!out_ring) return;
+    for (uint8_t ch = 0; ch < 16u; ++ch) {
+        uint8_t st = (uint8_t)(0xB0u | ch);
+        sc_midi_ring_push(out_ring, sc_midi_make_3b(0, st, 123u, 0u)); /* All Notes Off */
+    }
+}
+
+bool sc_sequencer_set_lfo(sc_sequencer_t *seq, uint8_t track_idx, uint8_t lfo_idx,
+                          const sc_midi_lfo_t *cfg) {
+    if (!seq || !cfg || track_idx >= SC_MAX_TRACKS || lfo_idx >= SC_LFOS_PER_TRACK) return false;
+    seq->lfos[track_idx][lfo_idx] = *cfg;
+    seq->lfos[track_idx][lfo_idx].last_val = 0xFFu;
+    if (seq->lfos[track_idx][lfo_idx].period_ticks == 0u) {
+        seq->lfos[track_idx][lfo_idx].period_ticks = 1920u; /* 1 bar default */
+    }
+    return true;
+}
+
+/* 32-step integer sine LUT (-64 .. +64) — zero float math in Core 1 real-time tick */
+static const int8_t k_sine_lut[32] = {
+      0,  12,  24,  36,  45,  53,  59,  63,
+     64,  63,  59,  53,  45,  36,  24,  12,
+      0, -12, -24, -36, -45, -53, -59, -63,
+    -64, -63, -59, -53, -45, -36, -24, -12
+};
+
+static void eval_midi_lfos(sc_sequencer_t *seq, uint8_t t, uint32_t tick, sc_midi_ring_t *out_ring) {
+    /* Evaluate every 10 ticks (48 Hz @ 120 BPM) to keep USB-MIDI bandwidth silky smooth */
+    if ((tick % 10u) != 0u) return;
+    const sc_track_t *trk = &seq->tracks[t];
+    for (uint8_t i = 0; i < SC_LFOS_PER_TRACK; ++i) {
+        sc_midi_lfo_t *lfo = &seq->lfos[t][i];
+        if (!lfo->enabled || lfo->wave == SC_LFO_OFF || lfo->period_ticks == 0u) continue;
+        uint32_t phase = (tick % lfo->period_ticks) * 32u / lfo->period_ticks;
+        int32_t bipolar = 0; /* -64 .. +64 */
+        switch ((sc_lfo_wave_t)lfo->wave) {
+            case SC_LFO_SINE:
+                bipolar = k_sine_lut[phase & 31u];
+                break;
+            case SC_LFO_TRI:
+                bipolar = (phase < 16u) ? (-64 + (int32_t)phase * 8) : (64 - (int32_t)(phase - 16u) * 8);
+                break;
+            case SC_LFO_SAW:
+                bipolar = -64 + (int32_t)phase * 4;
+                break;
+            case SC_LFO_SQUARE:
+                bipolar = (phase < 16u) ? 64 : -64;
+                break;
+            case SC_LFO_SH:
+                if (phase == 0u) {
+                    lfo->sh_val = (uint8_t)(xorshift32(&seq->prng_state) & 0x7Fu);
+                }
+                bipolar = (int32_t)lfo->sh_val - 64;
+                break;
+            default:
+                continue;
+        }
+        int32_t val = (int32_t)lfo->offset + (bipolar * (int32_t)lfo->depth) / 64;
+        if (val < 0) val = 0;
+        if (val > 127) val = 127;
+        if ((uint8_t)val != lfo->last_val) {
+            lfo->last_val = (uint8_t)val;
+            uint8_t st = (uint8_t)(0xB0u | (trk->midi_channel & 0x0Fu));
+            sc_midi_ring_push(out_ring, sc_midi_make_3b(0, st, lfo->cc_num & 0x7Fu, (uint8_t)val));
+        }
+    }
+}
+
 void sc_sequencer_tick(sc_sequencer_t *seq, sc_midi_ring_t *out_ring) {
     if (!seq->playing || !out_ring) return;
 
@@ -255,8 +325,9 @@ void sc_sequencer_tick(sc_sequencer_t *seq, sc_midi_ring_t *out_ring) {
         }
         if (!audible) continue;
 
-        /* CC Automation & Parameter Locks */
+        /* CC Automation, Parameter Locks & Built-In MIDI LFOs */
         eval_cc_lanes(seq, t, local_tick, track_len_ticks, out_ring);
+        eval_midi_lfos(seq, t, tick, out_ring);
 
         /* Polyphonic Note Events */
         for (uint16_t n = 0; n < trk->note_count; ++n) {

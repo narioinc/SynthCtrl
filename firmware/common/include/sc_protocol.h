@@ -24,7 +24,7 @@ typedef enum {
 
     /* Real-Time Live MIDI (0x10 - 0x2F) */
     SC_MSG_LIVE_MIDI       = 0x10, /* 4-byte USB-MIDI event packet(s) */
-    SC_MSG_BLE_MIDI_RX     = 0x11,
+    SC_MSG_MIDI_PANIC      = 0x12, /* All Notes Off (CC 123) on all 16 channels */
 
     /* Transport & Clock (0x30 - 0x4F) */
     SC_MSG_TRANSPORT_PLAY  = 0x30,
@@ -44,6 +44,7 @@ typedef enum {
     SC_MSG_PATTERN_CLEAR   = 0x55,
     SC_MSG_MUTE_SOLO       = 0x56,
     SC_MSG_EUCLIDEAN_GEN   = 0x57,
+    SC_MSG_LFO_CONFIG      = 0x58, /* track, lfo_idx, wave, cc_num, rate_div, depth, offset, enabled */
 
     /* Projects & 8-Slot Presets (0x80 - 0x9F) */
     SC_MSG_PRESET_GET      = 0x80,

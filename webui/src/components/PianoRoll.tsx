@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
-import { NOTE_NAMES, NoteEvent, SCALES, TrackState, nextUid } from '../state/store';
+import { CcLaneState, NOTE_NAMES, NoteEvent, SCALES, TrackState, nextUid } from '../state/store';
 
 interface PianoRollProps {
   track: TrackState;
@@ -9,6 +9,8 @@ interface PianoRollProps {
   scaleRoot: number;
   scaleName: string;
   onUpdateNotes: (notes: NoteEvent[]) => void;
+  onUpdateCcLane: (lane: CcLaneState, stepIdx?: number, val?: number) => void;
+  onDoubleLength: () => void;
   onLiveNote: (pitch: number, vel: number, on: boolean) => void;
 }
 
@@ -36,12 +38,15 @@ export function PianoRoll({
   scaleRoot,
   scaleName,
   onUpdateNotes,
+  onUpdateCcLane,
+  onDoubleLength,
   onLiveNote,
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [gateSteps, setGateSteps] = useState(1);
   const [chordMode, setChordMode] = useState<string>('Single');
   const [showGhosts, setShowGhosts] = useState(true);
+  const [showCcLane, setShowCcLane] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const scaleSet = new Set(SCALES[scaleName] ?? SCALES.Chromatic);
@@ -249,6 +254,16 @@ export function PianoRoll({
         <button class={`btn ${showGhosts ? 'active' : ''}`} onClick={() => setShowGhosts(!showGhosts)}>
           Ghost Notes
         </button>
+        <button class={`btn ${showCcLane ? 'active' : ''}`} onClick={() => setShowCcLane(!showCcLane)}>
+          CC Lane
+        </button>
+        <button class="btn" title="Shift pattern left 1 step" onClick={() => onUpdateNotes(track.notes.map((n) => ({ ...n, startStep: (n.startStep - 1 + track.lengthSteps) % track.lengthSteps })))}>
+          &lt;&lt;
+        </button>
+        <button class="btn" title="Shift pattern right 1 step" onClick={() => onUpdateNotes(track.notes.map((n) => ({ ...n, startStep: (n.startStep + 1) % track.lengthSteps })))}>
+          &gt;&gt;
+        </button>
+        <button class="btn" title="Double pattern length" onClick={onDoubleLength}>×2</button>
         <button class="btn" onClick={() => transposeAll(12)}>+Oct</button>
         <button class="btn" onClick={() => transposeAll(-12)}>-Oct</button>
         <button class="btn" onClick={() => onUpdateNotes([])}>Clear</button>
@@ -264,6 +279,64 @@ export function PianoRoll({
           onClick={handleCanvasClick}
         />
       </div>
+
+      {showCcLane && (
+        <div style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)">
+          <div class="toolbar" style="margin-bottom:8px">
+            <span class="pill" style="color:var(--cyan)">CC AUTOMATION / P-LOCK (ANY USB-MIDI CC)</span>
+            <label style="font-size:12px">
+              CC#
+              <input
+                class="input"
+                type="number"
+                min={0}
+                max={127}
+                value={track.ccLane.ccNum}
+                style="width:54px;margin-left:4px"
+                onInput={(e) => onUpdateCcLane({ ...track.ccLane, ccNum: Number((e.target as HTMLInputElement).value) & 0x7f })}
+              />
+            </label>
+            <button
+              class={`btn ${track.ccLane.interpolate ? 'active' : ''}`}
+              onClick={() => onUpdateCcLane({ ...track.ccLane, interpolate: !track.ccLane.interpolate })}
+            >
+              {track.ccLane.interpolate ? 'Smooth Ramp' : 'Stepped P-Lock'}
+            </button>
+            <button
+              class="btn"
+              onClick={() => onUpdateCcLane({ ...track.ccLane, steps: Array.from({ length: Math.min(16, track.lengthSteps) }, () => null) })}
+            >
+              Clear Lane
+            </button>
+          </div>
+          <div style="display:grid;grid-template-columns:repeat(16,1fr);gap:4px;height:68px;align-items:end">
+            {Array.from({ length: 16 }, (_, s) => {
+              const v = track.ccLane.steps[s] ?? null;
+              const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
+              return (
+                <div
+                  key={s}
+                  style="height:100%;background:#131c31;border:1px solid var(--border);border-radius:4px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
+                  title={`Step ${s + 1}: ${v !== null ? v : 'empty'}`}
+                  onPointerDown={(e) => {
+                    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                    const rel = Math.max(0, Math.min(1, 1 - (e.clientY - r.top) / Math.max(1, r.height)));
+                    const nv = Math.round(rel * 127);
+                    const next = [...track.ccLane.steps];
+                    while (next.length < 16) next.push(null);
+                    next[s] = nv;
+                    onUpdateCcLane({ ...track.ccLane, steps: next }, s, nv);
+                  }}
+                >
+                  {v !== null && (
+                    <div style={{ width: '100%', height: `${pct}%`, background: 'var(--cyan)', borderRadius: '3px' }} />
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {selectedNote && (
         <div class="toolbar" style="margin-top:10px;margin-bottom:0;padding-top:10px;border-top:1px solid var(--border)">

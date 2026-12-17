@@ -4,6 +4,7 @@
 #include "sc_protocol.h"
 #include "sc_version.h"
 #include "webui_bundle.h"
+#include "wifi_manager.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -17,9 +18,6 @@
 #include "nvs_flash.h"
 
 static const char *TAG = "synthctrl_c6";
-
-#define SC_AP_SSID "SynthCtrl"
-#define SC_AP_PASS "synthctrl"
 
 static httpd_handle_t s_httpd = NULL;
 static int s_last_ws_fd = -1;
@@ -82,6 +80,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
 
 static void start_http_server(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
+    cfg.max_uri_handlers = 16;
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start HTTP server");
         return;
@@ -100,34 +99,8 @@ static void start_http_server(void) {
     httpd_register_uri_handler(s_httpd, &uri_info);
     httpd_register_uri_handler(s_httpd, &uri_ws);
     sc_c6_ota_register_endpoints(s_httpd);
-    ESP_LOGI(TAG, "HTTP + WebSocket + OTA server started on port %d", cfg.server_port);
-}
-
-static void start_wifi_softap(void) {
-    ESP_ERROR_CHECK(esp_netif_init());
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_ap();
-    esp_netif_create_default_wifi_sta();
-
-    wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
-    ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));
-
-    wifi_config_t ap_cfg = {
-        .ap = {
-            .ssid           = SC_AP_SSID,
-            .ssid_len       = strlen(SC_AP_SSID),
-            .channel        = 6,
-            .password       = SC_AP_PASS,
-            .max_connection = 4,
-            .authmode       = WIFI_AUTH_WPA2_PSK,
-        },
-    };
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
-    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
-    ESP_ERROR_CHECK(esp_wifi_start());
-    sc_c6_wifi_load_sta_if_saved();
-    ESP_LOGI(TAG, "Wi-Fi SoftAP ready — SSID: %s  Pass: %s  URL: http://192.168.4.1",
-             SC_AP_SSID, SC_AP_PASS);
+    sc_wifi_register_endpoints(s_httpd);
+    ESP_LOGI(TAG, "HTTP + WebSocket + OTA + Captive Portal server started on port %d", cfg.server_port);
 }
 
 void app_main(void) {
@@ -141,6 +114,6 @@ void app_main(void) {
     }
 
     sc_link_c6_init(on_p4_sdio_frame);
-    start_wifi_softap();
+    sc_wifi_manager_init();
     start_http_server();
 }
