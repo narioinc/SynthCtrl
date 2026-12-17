@@ -37,3 +37,7 @@ Once both chips are running SynthCtrl, you do not need USB cables for routine up
    - **Step 2 (C6 Next)**: C6 flashes the updated LittleFS Web UI and `synthctrl-c6-app.bin` into its inactive OTA slot, then reboots.
    - Both chips enable `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` so a bad image automatically reverts to the previous working slot.
 4. **Offline / SoftAP Mode**: If SynthCtrl is not connected to home Wi-Fi, download the release binaries from [GitHub Releases](https://github.com/narioinc/SynthCtrl/releases) and upload them directly in the Web UI.
+
+:::tip Flashing an M-VAVE FM-1 Synth?
+To flash community firmwares (like SLOOP, JIANT, or Felucca) onto a connected **M-VAVE FM-1** directly from SynthCtrl, see the **[M-VAVE FM-1 Firmware Flasher](/docs/fm1-flasher/overview)** guide.
+:::

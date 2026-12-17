@@ -54,6 +54,16 @@ const sidebars: SidebarsConfig = {
         'presets/custom-slots',
       ],
     },
+    {
+      type: 'category',
+      label: 'M-VAVE FM-1 Flasher',
+      collapsed: false,
+      items: [
+        'fm1-flasher/overview',
+        'fm1-flasher/fm1-modes',
+        'fm1-flasher/backup-troubleshooting',
+      ],
+    },
     'architecture',
   ],
 };
