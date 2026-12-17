@@ -16,6 +16,8 @@ interface HubFirmware {
   product?: string;
   size?: number;
   sha256?: string;
+  card?: string | null;
+  color?: string | null;
   installs?: number;
   stars?: number;
   devices?: string[];
@@ -420,9 +422,36 @@ export function Fm1HubView({
           {filtered.slice(0, limit).map((fw) => {
             const repoUrl = fw.source || (fw.repo ? `https://github.com/${fw.repo}` : null);
             const sizeKb = fw.size ? `${Math.round(fw.size / 1024)} KB` : '';
+            const cardUrl = fw.card
+              ? (fw.card.startsWith('http') ? fw.card : `${HUB_BASE}/${fw.card.replace(/^\/+/, '')}`)
+              : null;
             return (
-              <div key={fw.id} class="knob-card" style="align-items:stretch;padding:12px;justify-content:space-between">
+              <div
+                key={fw.id}
+                class="knob-card"
+                style={{
+                  alignItems: 'stretch',
+                  padding: '12px',
+                  justifyContent: 'space-between',
+                  borderTop: fw.color ? `3px solid ${fw.color}` : undefined,
+                }}
+              >
                 <div>
+                  {cardUrl && (
+                    <div style="margin:-12px -12px 10px;border-radius:6px 6px 0 0;overflow:hidden;background:#070c17;border-bottom:1px solid var(--border)">
+                      <img
+                        src={cardUrl}
+                        alt={`${fw.name} preview`}
+                        loading="lazy"
+                        decoding="async"
+                        style="width:100%;height:140px;object-fit:cover;display:block"
+                        onError={(e) => {
+                          const wrap = (e.currentTarget as HTMLImageElement).parentElement;
+                          if (wrap) wrap.style.display = 'none';
+                        }}
+                      />
+                    </div>
+                  )}
                   <div class="track-row" style="margin-bottom:4px">
                     <span style="font-size:14px;font-weight:800;color:var(--text)">{fw.name}</span>
                     {fw.kind && (
