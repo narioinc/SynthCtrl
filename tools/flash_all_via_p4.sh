@@ -40,8 +40,10 @@ if ! command -v idf.py >/dev/null 2>&1; then
   ACTIVATE="$(ls -1 "${HOME}/.espressif/tools"/activate_idf_v*.sh 2>/dev/null | sort -V | tail -n 1 || true)"
   if [[ -n "${ACTIVATE}" && -f "${ACTIVATE}" ]]; then
     echo "==> Activating ESP-IDF via ${ACTIVATE}"
+    set +u
     # shellcheck disable=SC1090
     source "${ACTIVATE}"
+    set -u
   else
     echo "ERROR: idf.py not found in PATH. Source your ESP-IDF export/activate script first." >&2
     exit 1
@@ -53,11 +55,19 @@ if [[ "${SKIP_BUILD}" -eq 0 ]]; then
   (cd "${WEBUI_DIR}" && npm run pack:c6)
 
   echo "==> [2/4] Building ESP32-C6FH8 firmware"
-  (cd "${C6_DIR}" && idf.py set-target esp32c6 && idf.py build)
+  (
+    cd "${C6_DIR}"
+    [[ -f sdkconfig ]] || idf.py set-target esp32c6
+    idf.py build
+  )
 
   if [[ "${C6_ONLY}" -eq 0 ]]; then
     echo "==> [3/4] Building ESP32-P4 firmware"
-    (cd "${P4_DIR}" && idf.py set-target esp32p4 && idf.py build)
+    (
+      cd "${P4_DIR}"
+      [[ -f sdkconfig ]] || idf.py set-target esp32p4
+      idf.py build
+    )
   fi
 fi
 
