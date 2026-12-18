@@ -23,15 +23,23 @@ static const char *TAG = "synthctrl_c6";
 
 static httpd_handle_t s_httpd = NULL;
 static int s_last_ws_fd = -1;
+static uint32_t s_p4_rx_cnt = 0;
+static uint32_t s_ws_tx_ok = 0;
+static uint32_t s_ws_tx_err = 0;
+static uint32_t s_ws_rx_cnt = 0;
 
 static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
+    s_p4_rx_cnt++;
     if (!s_httpd || s_last_ws_fd < 0) return;
     httpd_ws_frame_t ws_pkt = {
         .type    = HTTPD_WS_TYPE_BINARY,
         .payload = (uint8_t *)frame,
         .len     = len,
     };
-    if (httpd_ws_send_frame_async(s_httpd, s_last_ws_fd, &ws_pkt) != ESP_OK) {
+    if (httpd_ws_send_frame_async(s_httpd, s_last_ws_fd, &ws_pkt) == ESP_OK) {
+        s_ws_tx_ok++;
+    } else {
+        s_ws_tx_err++;
         s_last_ws_fd = -1;
     }
 }
@@ -44,19 +52,25 @@ static esp_err_t root_get_handler(httpd_req_t *req) {
 }
 
 static esp_err_t info_get_handler(httpd_req_t *req) {
-    char json[256];
+    char json[320];
     snprintf(json, sizeof(json),
              "{\"name\":\"SynthCtrl\",\"mcu\":\"esp32c6\",\"version\":\"%s\","
-             "\"protocol\":%d,\"tracks\":%u,\"presetSlots\":%u,\"repo\":\"%s\"}",
+             "\"protocol\":%d,\"tracks\":%u,\"presetSlots\":%u,\"repo\":\"%s\","
+             "\"p4Rx\":%lu,\"wsRx\":%lu,\"wsTxOk\":%lu,\"wsTxErr\":%lu,\"wsFd\":%d}",
              SC_FW_VERSION_STR, SC_PROTOCOL_VERSION,
-             (unsigned)SC_MAX_TRACKS, (unsigned)SC_PRESET_SLOTS, SC_REPO_SLUG);
+             (unsigned)SC_MAX_TRACKS, (unsigned)SC_PRESET_SLOTS, SC_REPO_SLUG,
+             (unsigned long)s_p4_rx_cnt, (unsigned long)s_ws_rx_cnt,
+             (unsigned long)s_ws_tx_ok, (unsigned long)s_ws_tx_err, s_last_ws_fd);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, json, HTTPD_RESP_USE_STRLEN);
 }
 
 static esp_err_t ws_handler(httpd_req_t *req) {
+    int fd = httpd_req_to_sockfd(req);
+    if (fd >= 0) {
+        s_last_ws_fd = fd;
+    }
     if (req->method == HTTP_GET) {
-        s_last_ws_fd = httpd_req_to_sockfd(req);
         ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", s_last_ws_fd);
         return ESP_OK;
     }
@@ -76,6 +90,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
     if (ret == ESP_OK) {
         sc_frame_header_t hdr;
         if (sc_proto_decode(buf, ws_pkt.len, &hdr, NULL)) {
+            s_ws_rx_cnt++;
             sc_link_c6_send_raw(buf, ws_pkt.len);
         }
     }

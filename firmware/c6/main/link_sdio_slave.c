@@ -11,7 +11,7 @@
 
 static const char *TAG = "sc_sdio_c6";
 
-#define SC_SDIO_RX_BUFS     4
+#define SC_SDIO_RX_BUFS     8
 #define SC_SDIO_TX_BUFS     32
 #define SC_SDIO_BUF_SIZE    1088 /* >= SC_PROTO_MAX_FRAME (1034) and 4-byte aligned */
 
@@ -44,7 +44,6 @@ void sc_link_c6_init(sc_c6_sdio_rx_cb_t on_rx) {
         .sending_mode       = SDIO_SLAVE_SEND_PACKET,
         .send_queue_size    = SC_SDIO_TX_BUFS,
         .recv_buffer_size   = SC_SDIO_BUF_SIZE,
-        .timing             = SDIO_SLAVE_TIMING_PSEND_PSAMPLE,
     };
     esp_err_t err = sdio_slave_initialize(&cfg);
     if (err != ESP_OK) {
@@ -57,6 +56,7 @@ void sc_link_c6_init(sc_c6_sdio_rx_cb_t on_rx) {
         ESP_ERROR_CHECK(sdio_slave_recv_load_buf(hdl));
     }
 
+    sdio_slave_set_host_intena(SDIO_SLAVE_HOSTINT_SEND_NEW_PACKET);
     ESP_ERROR_CHECK(sdio_slave_start());
     s_started = true;
     ESP_LOGI(TAG, "SDIO Slave link online (listening for ESP32-P4)");
