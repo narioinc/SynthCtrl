@@ -54,9 +54,26 @@ void sc_sd_init(void) {
     slot_cfg.d2    = SC_PIN_TF_D2;
     slot_cfg.d3    = SC_PIN_TF_D3;
 
+    /* Silence noisy SDMMC/VFS error logs when probing an optional/empty TF slot */
+    static const char *quiet_tags[] = {
+        "sdmmc_common", "sdmmc_cmd", "sdmmc_sd", "sdmmc_io",
+        "sdmmc_req", "vfs_fat_sdmmc", "sdmmc_periph"
+    };
+    const size_t n_tags = sizeof(quiet_tags) / sizeof(quiet_tags[0]);
+    esp_log_level_t prev_levels[sizeof(quiet_tags) / sizeof(quiet_tags[0])];
+    for (size_t i = 0; i < n_tags; ++i) {
+        prev_levels[i] = esp_log_level_get(quiet_tags[i]);
+        esp_log_level_set(quiet_tags[i], ESP_LOG_NONE);
+    }
+
     esp_err_t err = esp_vfs_fat_sdmmc_mount(MOUNT_PT, &host, &slot_cfg, &mount_cfg, &s_card);
+
+    for (size_t i = 0; i < n_tags; ++i) {
+        esp_log_level_set(quiet_tags[i], prev_levels[i]);
+    }
+
     if (err != ESP_OK) {
-        ESP_LOGW(TAG, "No MicroSD card mounted (%s) — FM-1 firmware downloads disabled", esp_err_to_name(err));
+        ESP_LOGD(TAG, "No MicroSD card detected (%s)", esp_err_to_name(err));
         atomic_store_explicit(&s_mounted, false, memory_order_release);
         return;
     }
@@ -120,7 +137,7 @@ bool sc_sd_handle_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
         case SC_MSG_SD_WRITE_BEGIN: {
             close_active_file();
             if (!sc_sd_is_mounted() || !payload || hdr->payload_len == 0) {
-                ESP_LOGW(TAG, "Rejected SD write: no MicroSD card present");
+                ESP_LOGD(TAG, "Ignored SD write: no MicroSD card present");
                 return true;
             }
             char name[96];
