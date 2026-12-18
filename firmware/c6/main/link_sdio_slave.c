@@ -12,7 +12,7 @@
 static const char *TAG = "sc_sdio_c6";
 
 #define SC_SDIO_RX_BUFS     4
-#define SC_SDIO_TX_BUFS     8
+#define SC_SDIO_TX_BUFS     32
 #define SC_SDIO_BUF_SIZE    1088 /* >= SC_PROTO_MAX_FRAME (1034) and 4-byte aligned */
 
 static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_rx_bufs[SC_SDIO_RX_BUFS][SC_SDIO_BUF_SIZE];
@@ -42,7 +42,7 @@ void sc_link_c6_init(sc_c6_sdio_rx_cb_t on_rx) {
 
     sdio_slave_config_t cfg = {
         .sending_mode       = SDIO_SLAVE_SEND_PACKET,
-        .send_queue_size    = 8,
+        .send_queue_size    = SC_SDIO_TX_BUFS,
         .recv_buffer_size   = SC_SDIO_BUF_SIZE,
         .timing             = SDIO_SLAVE_TIMING_PSEND_PSAMPLE,
     };

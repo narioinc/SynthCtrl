@@ -34,6 +34,7 @@ export function App() {
   const transportRef = useRef<SynthCtrlTransport | null>(null);
   const fm1SessionRef = useRef<Fm1SysExSession | null>(null);
   const prevUsbRef = useRef<boolean>(false);
+  const syncedOnConnectRef = useRef<boolean>(false);
   const tapTimesRef = useRef<number[]>([]);
 
   useEffect(() => {
@@ -43,6 +44,7 @@ export function App() {
     fm1SessionRef.current = fm1;
     t.onConnectionChange = (ok) => {
       setState((s) => ({ ...s, wsConnected: ok }));
+      if (!ok) syncedOnConnectRef.current = false;
       if (ok) {
         fm1.probeIdentity(900).then((id) => { if (id) setFm1Identity(id); });
         fetch('/api/wifi/status').then((r) => r.ok ? r.json() : null).then((w) => {
@@ -118,8 +120,26 @@ export function App() {
   const activeTrack = state.tracks[state.activeTrack];
   const activePreset = state.presets[state.activePresetSlot];
 
+  const syncAllTracksToP4 = () => {
+    const t = transportRef.current;
+    if (!t || !t.connected) return;
+    const bpmBuf = new Uint8Array(2);
+    new DataView(bpmBuf.buffer).setUint16(0, Math.round(state.bpm * 10), true);
+    t.send(SC_MSG.SET_BPM, bpmBuf);
+    for (const tr of state.tracks) {
+      if (tr.notes.length > 0) {
+        syncTrackConfigToP4(tr);
+        syncTrackNotesToP4(tr.id, tr.notes);
+      }
+    }
+    syncedOnConnectRef.current = true;
+  };
+
   const togglePlay = () => {
     const next = !state.playing;
+    if (next && !syncedOnConnectRef.current) {
+      syncAllTracksToP4();
+    }
     transportRef.current?.send(next ? SC_MSG.TRANSPORT_PLAY : SC_MSG.TRANSPORT_STOP);
     setState((s) => ({ ...s, playing: next, currentStep: next ? 0 : s.currentStep }));
   };

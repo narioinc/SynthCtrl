@@ -36,7 +36,7 @@ static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
         if (strcmp(next, s_c6_wifi_summary) != 0) {
             snprintf(s_c6_wifi_summary, sizeof(s_c6_wifi_summary), "%s", next);
             ESP_LOGI(TAG, "================================================");
-            ESP_LOGI(TAG, "C6 Wi-Fi %s: SSID=\"%s\"  URL=http://%s",
+            ESP_LOGI(TAG, "C6 Wi-Fi %s: SSID=\"%s\"  URL=http://%s (http://synthctrl.local)",
                      wst.is_ap ? "AP (Setup)" : "CONNECTED (STA)", wst.ssid, wst.ip);
             ESP_LOGI(TAG, "================================================");
         }
@@ -116,11 +116,14 @@ void app_main(void) {
             }
         }
         if ((loop_cnt % 1000u) == 0u) {
-            ESP_LOGI(TAG, "Status: sdio=%s wifi=%s usb_midi=%s sd=%s c6_rx_frames=%lu",
+            sc_playhead_status_t st = sc_seq_get_status(sc_usb_midi_host_is_connected());
+            ESP_LOGI(TAG, "Status: sdio=%s wifi=%s usb_midi=%s sd=%s play=%u tick=%lu c6_rx=%lu",
                      sc_link_p4_is_ready() ? "UP" : "DOWN",
                      s_c6_wifi_summary,
-                     sc_usb_midi_host_is_connected() ? "YES" : "NO",
+                     st.usb_connected ? "YES" : "NO",
                      sc_sd_is_mounted() ? "YES" : "NO",
+                     (unsigned)st.playing,
+                     (unsigned long)st.tick,
                      (unsigned long)s_c6_rx_frames);
         }
         loop_cnt++;

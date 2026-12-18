@@ -9,15 +9,17 @@
 #include "esp_log.h"
 #include "esp_serial_slave_link/essl_sdio.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
 
 static const char *TAG = "sc_sdio_p4";
 
-static sc_link_rx_cb_t  s_rx_cb = NULL;
-static essl_handle_t    s_essl = NULL;
-static sdmmc_card_t     s_card;
-static _Atomic bool     s_ready = false;
+static sc_link_rx_cb_t   s_rx_cb = NULL;
+static essl_handle_t     s_essl = NULL;
+static sdmmc_card_t      s_card;
+static SemaphoreHandle_t s_essl_mux = NULL;
+static _Atomic bool      s_ready = false;
 static _Atomic uint16_t s_seq_id = 0u;
 
 static void reset_c6_coprocessor(void) {
@@ -108,7 +110,12 @@ static void sdio_host_task(void *arg) {
     reset_c6_coprocessor();
     for (;;) {
         if (!atomic_load_explicit(&s_ready, memory_order_acquire)) {
-            if (init_sdio_bus()) {
+            bool ok = false;
+            if (xSemaphoreTake(s_essl_mux, pdMS_TO_TICKS(100)) == pdTRUE) {
+                ok = init_sdio_bus();
+                xSemaphoreGive(s_essl_mux);
+            }
+            if (ok) {
                 consecutive_errs = 0;
                 atomic_store_explicit(&s_ready, true, memory_order_release);
                 ESP_LOGI(TAG, "SDIO 4-bit link to ESP32-C6 online (GPIO14-19, RST=%d)", SC_PIN_C6_RESET);
@@ -118,7 +125,11 @@ static void sdio_host_task(void *arg) {
             }
         }
         size_t out_len = 0;
-        esp_err_t err = essl_get_packet(s_essl, rx_buf, sizeof(rx_buf), &out_len, 0);
+        esp_err_t err = ESP_ERR_TIMEOUT;
+        if (xSemaphoreTake(s_essl_mux, pdMS_TO_TICKS(20)) == pdTRUE) {
+            err = essl_get_packet(s_essl, rx_buf, sizeof(rx_buf), &out_len, 0);
+            xSemaphoreGive(s_essl_mux);
+        }
         if (err == ESP_OK && out_len >= (SC_PROTO_HEADER_SIZE + SC_PROTO_CRC_SIZE)) {
             consecutive_errs = 0;
             sc_frame_header_t hdr;
@@ -145,16 +156,24 @@ static void sdio_host_task(void *arg) {
 
 void sc_link_p4_init(sc_link_rx_cb_t on_rx) {
     s_rx_cb = on_rx;
+    if (!s_essl_mux) {
+        s_essl_mux = xSemaphoreCreateMutex();
+    }
     xTaskCreatePinnedToCore(sdio_host_task, "sdio_p4", 4096, NULL, 15, NULL, 0);
 }
 
 bool sc_link_p4_send(sc_msg_type_t type, const void *payload, uint16_t payload_len) {
-    if (!atomic_load_explicit(&s_ready, memory_order_acquire) || !s_essl) return false;
-    uint8_t tx_buf[SC_PROTO_MAX_FRAME];
+    if (!atomic_load_explicit(&s_ready, memory_order_acquire) || !s_essl || !s_essl_mux) return false;
+    static uint8_t tx_buf[SC_PROTO_MAX_FRAME];
+    if (xSemaphoreTake(s_essl_mux, pdMS_TO_TICKS(25)) != pdTRUE) return false;
     uint16_t seq = atomic_fetch_add_explicit(&s_seq_id, 1u, memory_order_relaxed);
     size_t len = sc_proto_encode(tx_buf, sizeof(tx_buf), type, seq, payload, payload_len);
+    esp_err_t err = ESP_ERR_INVALID_SIZE;
+    if (len > 0u && s_essl) {
+        err = essl_send_packet(s_essl, tx_buf, len, 20);
+    }
+    xSemaphoreGive(s_essl_mux);
     if (len == 0u) return false;
-    esp_err_t err = essl_send_packet(s_essl, tx_buf, len, 20);
     if (err != ESP_OK) {
         static int tx_err_cnt = 0;
         if ((tx_err_cnt++ % 20) == 0) {

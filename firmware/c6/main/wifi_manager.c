@@ -12,14 +12,18 @@
 #include "freertos/task.h"
 #include "lwip/sockets.h"
 #include "link_sdio_slave.h"
+#include "mdns.h"
 #include "nvs.h"
 #include "sc_protocol.h"
+#include "sc_version.h"
 
 static const char *TAG = "sc_wifi";
 
-#define SC_AP_SSID        "SynthCtrl"
-#define SC_AP_PASS        "synthctrl"
-#define SC_WIFI_NVS_NS    "sc_wifi"
+#define SC_AP_SSID          "SynthCtrl"
+#define SC_AP_PASS          "synthctrl"
+#define SC_MDNS_HOSTNAME    "synthctrl"
+#define SC_UDP_DISC_PORT    5006
+#define SC_WIFI_NVS_NS      "sc_wifi"
 #define SC_STA_MAX_RETRY  5
 
 static bool         s_is_ap_mode = true;
@@ -165,11 +169,80 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
     }
 }
 
+/* UDP discovery responder (UDP 5006): replies to "SYNTHCTRL_DISCOVER" with JSON */
+static void udp_discovery_task(void *arg) {
+    (void)arg;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) {
+        vTaskDelete(NULL);
+        return;
+    }
+    int yes = 1;
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes));
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &yes, sizeof(yes));
+
+    struct sockaddr_in addr = { 0 };
+    addr.sin_family      = AF_INET;
+    addr.sin_port        = htons(SC_UDP_DISC_PORT);
+    addr.sin_addr.s_addr = htonl(INADDR_ANY);
+    if (bind(sock, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        close(sock);
+        vTaskDelete(NULL);
+        return;
+    }
+
+    ESP_LOGI(TAG, "UDP discovery listening on port %d (send 'SYNTHCTRL_DISCOVER')", SC_UDP_DISC_PORT);
+    char rx[64];
+    char tx[220];
+    for (;;) {
+        struct sockaddr_in src = { 0 };
+        socklen_t src_len = sizeof(src);
+        int n = recvfrom(sock, rx, sizeof(rx) - 1, 0, (struct sockaddr *)&src, &src_len);
+        if (n <= 0) continue;
+        rx[n] = '\0';
+        if (strstr(rx, "SYNTHCTRL_DISCOVER") != NULL) {
+            int len = snprintf(tx, sizeof(tx),
+                               "{\"name\":\"SynthCtrl\",\"hostname\":\"%s.local\",\"mode\":\"%s\","
+                               "\"ssid\":\"%s\",\"ip\":\"%s\",\"http\":80,\"ws\":\"/ws\",\"version\":\"%s\"}",
+                               SC_MDNS_HOSTNAME,
+                               s_is_ap_mode ? "AP" : "STA",
+                               s_active_ssid,
+                               s_active_ip,
+                               SC_FW_VERSION_STR);
+            if (len > 0) {
+                sendto(sock, tx, (size_t)len, 0, (struct sockaddr *)&src, src_len);
+            }
+        }
+    }
+}
+
+static void init_mdns_service(void) {
+    if (mdns_init() != ESP_OK) {
+        ESP_LOGW(TAG, "mDNS init failed");
+        return;
+    }
+    mdns_hostname_set(SC_MDNS_HOSTNAME);
+    mdns_instance_name_set("SynthCtrl USB MIDI Sequencer");
+    mdns_txt_item_t txt[] = {
+        { "version", SC_FW_VERSION_STR },
+        { "path", "/" },
+        { "ws", "/ws" },
+    };
+    mdns_service_add("SynthCtrl Web UI", "_http", "_tcp", 80, txt, 3);
+    mdns_service_add("SynthCtrl", "_synthctrl", "_tcp", 80, txt, 3);
+    ESP_LOGI(TAG, "mDNS started: http://%s.local", SC_MDNS_HOSTNAME);
+}
+
 void sc_wifi_manager_init(void) {
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_netif_create_default_wifi_ap();
-    esp_netif_create_default_wifi_sta();
+    esp_netif_t *ap_netif = esp_netif_create_default_wifi_ap();
+    esp_netif_t *sta_netif = esp_netif_create_default_wifi_sta();
+    if (ap_netif) esp_netif_set_hostname(ap_netif, SC_MDNS_HOSTNAME);
+    if (sta_netif) esp_netif_set_hostname(sta_netif, SC_MDNS_HOSTNAME);
+
+    init_mdns_service();
+    xTaskCreate(udp_discovery_task, "sc_udp_disc", 3072, NULL, 3, NULL);
 
     wifi_init_config_t init_cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&init_cfg));
