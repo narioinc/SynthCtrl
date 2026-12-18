@@ -15,6 +15,8 @@
 #include "esp_netif.h"
 #include "esp_ota_ops.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "synthctrl_c6";
@@ -119,4 +121,10 @@ void app_main(void) {
     sc_link_c6_init(on_p4_sdio_frame);
     sc_wifi_manager_init();
     start_http_server();
+
+    /* Periodically report Wi-Fi status/IP to ESP32-P4 over SDIO (non-blocking) */
+    for (;;) {
+        sc_wifi_notify_p4();
+        vTaskDelay(pdMS_TO_TICKS(5000));
+    }
 }

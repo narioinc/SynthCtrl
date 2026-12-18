@@ -17,6 +17,9 @@ void sc_wifi_manager_init(void);
 /** Register /api/wifi, /api/wifi/status, /api/wifi/scan, /api/wifi/forget & captive-portal redirects. */
 void sc_wifi_register_endpoints(httpd_handle_t server);
 
+/** Send current Wi-Fi mode, SSID, and IP to ESP32-P4 over SDIO for serial logging. */
+void sc_wifi_notify_p4(void);
+
 #ifdef __cplusplus
 }
 #endif

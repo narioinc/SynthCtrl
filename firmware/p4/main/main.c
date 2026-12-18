@@ -11,6 +11,8 @@
 
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include <stdio.h>
+#include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -20,9 +22,26 @@ static sc_midi_ring_t s_midi_rx_ring;
 static sc_midi_ring_t s_sysex_rx_ring;
 
 static uint32_t       s_c6_rx_frames = 0;
+static char           s_c6_wifi_summary[64] = "unknown";
 
 static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
     s_c6_rx_frames++;
+    if (hdr->type == SC_MSG_WIFI_STATUS && payload && hdr->payload_len >= sizeof(sc_wifi_status_t)) {
+        sc_wifi_status_t wst;
+        memcpy(&wst, payload, sizeof(wst));
+        wst.ssid[sizeof(wst.ssid) - 1] = '\0';
+        wst.ip[sizeof(wst.ip) - 1] = '\0';
+        char next[64];
+        snprintf(next, sizeof(next), "%s(%s)", wst.is_ap ? "AP" : "STA", wst.ip);
+        if (strcmp(next, s_c6_wifi_summary) != 0) {
+            snprintf(s_c6_wifi_summary, sizeof(s_c6_wifi_summary), "%s", next);
+            ESP_LOGI(TAG, "================================================");
+            ESP_LOGI(TAG, "C6 Wi-Fi %s: SSID=\"%s\"  URL=http://%s",
+                     wst.is_ap ? "AP (Setup)" : "CONNECTED (STA)", wst.ssid, wst.ip);
+            ESP_LOGI(TAG, "================================================");
+        }
+        return;
+    }
     if (s_c6_rx_frames <= 10u ||
         hdr->type == SC_MSG_TRANSPORT_PLAY ||
         hdr->type == SC_MSG_TRANSPORT_STOP ||
@@ -97,8 +116,9 @@ void app_main(void) {
             }
         }
         if ((loop_cnt % 1000u) == 0u) {
-            ESP_LOGI(TAG, "Status: sdio=%s usb_midi=%s sd=%s c6_rx_frames=%lu",
+            ESP_LOGI(TAG, "Status: sdio=%s wifi=%s usb_midi=%s sd=%s c6_rx_frames=%lu",
                      sc_link_p4_is_ready() ? "UP" : "DOWN",
+                     s_c6_wifi_summary,
                      sc_usb_midi_host_is_connected() ? "YES" : "NO",
                      sc_sd_is_mounted() ? "YES" : "NO",
                      (unsigned long)s_c6_rx_frames);

@@ -21,6 +21,7 @@ typedef enum {
     SC_MSG_HELLO_ACK       = 0x02,
     SC_MSG_HEARTBEAT       = 0x03,
     SC_MSG_STATUS_SNAPSHOT = 0x04,
+    SC_MSG_WIFI_STATUS     = 0x05, /* sc_wifi_status_t: C6 -> P4 (mode, ssid, ip) */
 
     /* Real-Time Live MIDI (0x10 - 0x2F) */
     SC_MSG_LIVE_MIDI       = 0x10, /* 4-byte USB-MIDI event packet(s) TX (notes, CC, SysEx) */
@@ -94,6 +95,12 @@ typedef struct __attribute__((packed)) {
     uint8_t  active_preset_slot;
     uint8_t  sd_present;        /* 1 if onboard MicroSD card is mounted at /sdcard */
 } sc_playhead_status_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t is_ap;     /* 1 = SoftAP, 0 = STA */
+    char    ssid[33];
+    char    ip[16];
+} sc_wifi_status_t;
 
 /** Compute CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). */
 uint16_t sc_crc16(const uint8_t *data, size_t len);

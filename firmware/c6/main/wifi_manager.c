@@ -11,7 +11,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "lwip/sockets.h"
+#include "link_sdio_slave.h"
 #include "nvs.h"
+#include "sc_protocol.h"
 
 static const char *TAG = "sc_wifi";
 
@@ -118,6 +120,7 @@ static void start_ap_fallback(const char *reason) {
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap_cfg));
     ESP_ERROR_CHECK(esp_wifi_start());
     start_captive_dns();
+    sc_wifi_notify_p4();
 }
 
 static void start_sta_connect(const char *ssid, const char *pass) {
@@ -158,6 +161,7 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_is_ap_mode = false;
         stop_captive_dns();
         ESP_LOGI(TAG, "Connected to Wi-Fi '%s' — IP: http://%s", s_active_ssid, s_active_ip);
+        sc_wifi_notify_p4();
     }
 }
 
@@ -308,6 +312,19 @@ static esp_err_t http_404_error_handler(httpd_req_t *req, httpd_err_code_t err) 
     }
     httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Not found");
     return ESP_FAIL;
+}
+
+void sc_wifi_notify_p4(void) {
+    static uint16_t seq = 0;
+    sc_wifi_status_t st = { 0 };
+    st.is_ap = s_is_ap_mode ? 1u : 0u;
+    snprintf(st.ssid, sizeof(st.ssid), "%s", s_active_ssid);
+    snprintf(st.ip, sizeof(st.ip), "%s", s_active_ip);
+    uint8_t frame[SC_PROTO_HEADER_SIZE + sizeof(st) + SC_PROTO_CRC_SIZE];
+    size_t len = sc_proto_encode(frame, sizeof(frame), SC_MSG_WIFI_STATUS, seq++, &st, (uint16_t)sizeof(st));
+    if (len > 0u) {
+        sc_link_c6_send_raw(frame, len);
+    }
 }
 
 void sc_wifi_register_endpoints(httpd_handle_t server) {
