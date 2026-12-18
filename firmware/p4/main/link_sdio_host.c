@@ -37,33 +37,38 @@ static void reset_c6_coprocessor(void) {
 
 #define SC_SDIO_BUF_SIZE 1088u /* Must match firmware/c6/main/link_sdio_slave.c */
 
+static bool s_slot_inited = false;
+
 static bool init_sdio_bus(void) {
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot         = SDMMC_HOST_SLOT_1;
     host.flags        = SDMMC_HOST_FLAG_4BIT | SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
     host.max_freq_khz = SDMMC_FREQ_DEFAULT; /* 20 MHz 4-bit SDIO (~10 MB/s) */
 
-    sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
-    slot_cfg.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
-    slot_cfg.width = 4;
-    slot_cfg.clk   = SC_PIN_SDIO_CLK;
-    slot_cfg.cmd   = SC_PIN_SDIO_CMD;
-    slot_cfg.d0    = SC_PIN_SDIO_D0;
-    slot_cfg.d1    = SC_PIN_SDIO_D1;
-    slot_cfg.d2    = SC_PIN_SDIO_D2;
-    slot_cfg.d3    = SC_PIN_SDIO_D3;
+    if (!s_slot_inited) {
+        sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
+        slot_cfg.flags = SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
+        slot_cfg.width = 4;
+        slot_cfg.clk   = SC_PIN_SDIO_CLK;
+        slot_cfg.cmd   = SC_PIN_SDIO_CMD;
+        slot_cfg.d0    = SC_PIN_SDIO_D0;
+        slot_cfg.d1    = SC_PIN_SDIO_D1;
+        slot_cfg.d2    = SC_PIN_SDIO_D2;
+        slot_cfg.d3    = SC_PIN_SDIO_D3;
 
-    esp_err_t err = sdmmc_host_init();
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "sdmmc_host_init failed: %s", esp_err_to_name(err));
-        return false;
+        esp_err_t h_err = sdmmc_host_init();
+        if (h_err != ESP_OK && h_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "sdmmc_host_init failed: %s", esp_err_to_name(h_err));
+            return false;
+        }
+        esp_err_t s_err = sdmmc_host_init_slot(host.slot, &slot_cfg);
+        if (s_err != ESP_OK && s_err != ESP_ERR_INVALID_STATE) {
+            ESP_LOGW(TAG, "sdmmc_host_init_slot failed: %s", esp_err_to_name(s_err));
+            return false;
+        }
+        s_slot_inited = true;
     }
-    err = sdmmc_host_init_slot(host.slot, &slot_cfg);
-    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
-        ESP_LOGW(TAG, "sdmmc_host_init_slot failed: %s", esp_err_to_name(err));
-        return false;
-    }
-    err = sdmmc_card_init(&host, &s_card);
+    esp_err_t err = sdmmc_card_init(&host, &s_card);
     if (err != ESP_OK) {
         static int wait_cnt = 0;
         if ((wait_cnt++ % 4) == 0) {
@@ -121,15 +126,18 @@ static void sdio_host_task(void *arg) {
             if (sc_proto_decode(rx_buf, out_len, &hdr, &payload) && s_rx_cb) {
                 s_rx_cb(&hdr, payload);
             }
-        } else if (err == ESP_ERR_TIMEOUT) {
+        } else if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND) {
+            /* Normal idle: C6 slave has no packet queued */
             consecutive_errs = 0;
         } else {
             consecutive_errs++;
             if (consecutive_errs > 25) {
-                ESP_LOGW(TAG, "SDIO link lost (C6 rebooted?) — reconnecting...");
+                ESP_LOGW(TAG, "SDIO link lost (err=%s) — reconnecting...", esp_err_to_name(err));
                 atomic_store_explicit(&s_ready, false, memory_order_release);
+                vTaskDelay(pdMS_TO_TICKS(500));
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(10));
             }
-            vTaskDelay(pdMS_TO_TICKS(10));
         }
     }
 }
