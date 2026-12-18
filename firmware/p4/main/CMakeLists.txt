@@ -7,6 +7,7 @@ idf_component_register(
         "link_sdio_host.c"
         "ota_receiver.c"
         "sd_storage.c"
+        "c6_sdio_flasher.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -22,4 +23,5 @@ idf_component_register(
         app_update
         mbedtls
         espressif__usb
+        espressif__esp-serial-flasher
 )

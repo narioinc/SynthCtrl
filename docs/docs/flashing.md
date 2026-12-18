@@ -8,17 +8,44 @@ sidebar_position: 3
 
 SynthCtrl runs **two independent firmwares** — `firmware/p4` (ESP32-P4) and `firmware/c6` (ESP32-C6).
 
-## Initial Dual-USB Flashing (ESP-IDF v5.4+)
+## Initial Flashing (ESP-IDF v6.1+)
 
-### 1. Flash ESP32-P4 (USB Connection #1)
+### Option A: Single USB-C Cable via ESP32-P4 *(Recommended)*
+
+You do **not** need a second USB-to-UART adapter. On the Waveshare `ESP32-P4-WIFI6-DEV-KIT`, the ESP32-P4 can flash the ESP32-C6 directly over the onboard **4-bit SDIO** bus (`espressif/esp-serial-flasher`).
+
+1. Connect the board's **Type-C UART (CH343P)** port to your computer.
+2. Run the single-command flasher (builds Web UI + C6 + P4, flashes P4, and stages the 4 C6 binaries at `0xE00000` inside P4's `storage` partition):
+
+```bash
+./tools/flash_all_via_p4.sh /dev/ttyACM0
+```
+
+*(Pass `--skip-build` to reuse already-built binaries, or `--c6-only` if P4 is already flashed with SynthCtrl.)*
+
+3. When the serial monitor prints **`STAGED ESP32-C6 FIRMWARE FOUND`**, hold tweezers across **`P2` Pin 3 (`GND`) and Pin 4 (`C6_IO9`)** — the two adjacent pads on the unpopulated 4-pad **`P2`** header (labeled **④** in Waveshare's board diagram, between ESP32-C6, ESP32-P4, and the 16 MB flash):
+
+| `P2` Pad | Location *(Ethernet / USB-A at top)* | Signal |
+|---|---|---|
+| **Pin 1** *(chamfered)* | Leftmost (closest to 40-pin header / ESP32-C6) | `C6_U0TXD` |
+| **Pin 2** | 2nd from left | `C6_U0RXD` |
+| **Pin 3** | 3rd from left | `GND` |
+| **Pin 4** | Rightmost (closest to `ESP32-P4-WIFI6` text / `4R7` inductor) | **`C6_IO9`** *(C6 BOOT)* |
+
+4. Keep holding while the P4 pulses `C6_RST` (`GPIO54`), flashes the bootloader, 8 MB partition table, `ota_data`, and `synthctrl_c6.bin`, and verifies MD5.
+5. Once the log prints **`SUCCESS! ESP32-C6 firmware flashed & MD5-verified over SDIO!`**, remove the tweezers. The P4 automatically erases the staging header and boots SynthCtrl normally after 5 seconds.
+
+### Option B: Manual Dual-USB Flashing (External USB-to-TTL)
+
+#### 1. Flash ESP32-P4 (USB Connection #1)
 Connect the board's **Type-C UART (CH343P)** port to your computer:
 
 ```bash
 ./tools/flash_p4.sh /dev/ttyACM0
 ```
 
-### 2. Flash ESP32-C6 (USB Connection #2)
-Connect a USB-to-UART adapter to the Waveshare board's **ESP32-C6 UART pads** (`U0TXD`, `U0RXD`, `GND`), hold C6 `BOOT` while pulsing `EN` to enter download mode, then run:
+#### 2. Flash ESP32-C6 (USB Connection #2)
+Connect a 3.3V USB-to-UART adapter to the **`P2`** pads above (`TXD` → Pin 2 `C6_U0RXD`, `RXD` → Pin 1 `C6_U0TXD`, `GND` → Pin 3 `GND`), hold Pin 4 (`C6_IO9`) to `GND` (and hold P4's `BOOT` button so P4 doesn't toggle `C6_RST`), then run:
 
 ```bash
 ./tools/flash_c6.sh /dev/ttyUSB0

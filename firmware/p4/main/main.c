@@ -1,4 +1,5 @@
 #include "board_pins.h"
+#include "c6_sdio_flasher.h"
 #include "link_sdio_host.h"
 #include "ota_receiver.h"
 #include "project_store.h"
@@ -31,6 +32,9 @@ static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
 void app_main(void) {
     ESP_LOGI(TAG, "SynthCtrl ESP32-P4 Firmware v%s (%s)", SC_FW_VERSION_STR, SC_BOARD_NAME);
     esp_ota_mark_app_valid_cancel_rollback();
+
+    /* If a staged ESP32-C6 firmware bundle is present (0xE00000), flash C6 over SDIO first */
+    sc_c6_flash_check_and_run();
 
     /* Initialize lock-free SPSC MIDI ring buffers (Core 1 <-> Core 0) */
     sc_midi_ring_init(&s_midi_tx_ring);
