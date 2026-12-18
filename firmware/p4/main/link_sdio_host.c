@@ -118,7 +118,7 @@ static void sdio_host_task(void *arg) {
             }
         }
         size_t out_len = 0;
-        esp_err_t err = essl_get_packet(s_essl, rx_buf, sizeof(rx_buf), &out_len, 20);
+        esp_err_t err = essl_get_packet(s_essl, rx_buf, sizeof(rx_buf), &out_len, 0);
         if (err == ESP_OK && out_len >= (SC_PROTO_HEADER_SIZE + SC_PROTO_CRC_SIZE)) {
             consecutive_errs = 0;
             sc_frame_header_t hdr;
@@ -127,8 +127,9 @@ static void sdio_host_task(void *arg) {
                 s_rx_cb(&hdr, payload);
             }
         } else if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND) {
-            /* Normal idle: C6 slave has no packet queued */
+            /* Normal idle: yield CPU 0 so IDLE0 and USB Host MIDI run cleanly (500 Hz poll) */
             consecutive_errs = 0;
+            vTaskDelay(pdMS_TO_TICKS(2));
         } else {
             consecutive_errs++;
             if (consecutive_errs > 25) {
