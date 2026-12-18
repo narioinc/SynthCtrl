@@ -29,6 +29,7 @@ export function App() {
   const [state, setState] = useState<AppState>(() => createInitialState());
   const [fm1Identity, setFm1Identity] = useState<string | null>(null);
   const [sdFiles, setSdFiles] = useState<string[]>([]);
+  const [isApMode, setIsApMode] = useState(false);
   const undoStackRef = useRef<NoteEvent[][]>([]);
   const transportRef = useRef<SynthCtrlTransport | null>(null);
   const fm1SessionRef = useRef<Fm1SysExSession | null>(null);
@@ -44,6 +45,9 @@ export function App() {
       setState((s) => ({ ...s, wsConnected: ok }));
       if (ok) {
         fm1.probeIdentity(900).then((id) => { if (id) setFm1Identity(id); });
+        fetch('/api/wifi/status').then((r) => r.ok ? r.json() : null).then((w) => {
+          if (w && w.mode) setIsApMode(w.mode === 'AP');
+        }).catch(() => {});
       }
     };
     t.onSysExPacket = (pkts) => fm1.feedUsbMidi(pkts);
@@ -497,7 +501,7 @@ export function App() {
             </button>
           )}
           <button class={`btn ${state.activeTab === 'firmware' ? 'active' : ''}`} onClick={() => setState((s) => ({ ...s, activeTab: 'firmware' }))}>
-            OTA
+            Wi-Fi &amp; OTA
           </button>
         </div>
 
@@ -529,6 +533,14 @@ export function App() {
 
       {/* Main Workspace */}
       <main class="main-area">
+        {isApMode && state.activeTab !== 'firmware' && (
+          <div style="margin-bottom:10px;padding:8px 12px;border-radius:8px;background:#2b1f0a;border:1px solid var(--amber);font-size:12px;color:#fde68a;display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <span><strong>Setup AP Mode:</strong> Connected to temporary <code>SynthCtrl</code> hotspot.</span>
+            <button class="btn active" style="padding:3px 10px;font-size:11px" onClick={() => setState((s) => ({ ...s, activeTab: 'firmware' }))}>
+              Configure Wi-Fi
+            </button>
+          </div>
+        )}
         {state.activeTab === 'sequencer' && (
           <>
             <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">

@@ -6,6 +6,7 @@
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_system.h"
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -132,7 +133,7 @@ static void start_sta_connect(const char *ssid, const char *pass) {
     wifi_config_t sta_cfg = { 0 };
     snprintf((char *)sta_cfg.sta.ssid, sizeof(sta_cfg.sta.ssid), "%s", ssid);
     snprintf((char *)sta_cfg.sta.password, sizeof(sta_cfg.sta.password), "%s", pass);
-    sta_cfg.sta.threshold.authmode = (pass && pass[0] != '\0') ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    sta_cfg.sta.threshold.authmode = (pass && pass[0] != '\0') ? WIFI_AUTH_WPA_WPA2_PSK : WIFI_AUTH_OPEN;
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_cfg));
@@ -195,27 +196,33 @@ void sc_wifi_manager_init(void) {
 /* --- HTTP Endpoints & Captive Portal Redirects --- */
 
 static bool extract_json_str(const char *json, const char *key, char *out, size_t out_sz) {
-    char pat[32];
-    snprintf(pat, sizeof(pat), "\"%s\":\"", key);
+    char pat[36];
+    snprintf(pat, sizeof(pat), "\"%s\"", key);
     const char *p = strstr(json, pat);
     if (!p) return false;
     p += strlen(pat);
-    const char *end = strchr(p, '"');
-    if (!end) return false;
-    size_t len = (size_t)(end - p);
-    if (len >= out_sz) len = out_sz - 1u;
-    memcpy(out, p, len);
-    out[len] = '\0';
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != ':') return false;
+    p++;
+    while (*p == ' ' || *p == '\t') p++;
+    if (*p != '"') return false;
+    p++;
+    size_t i = 0;
+    while (*p && *p != '"') {
+        if (*p == '\\' && p[1] != '\0') p++;
+        if (i + 1u < out_sz) out[i++] = *p;
+        p++;
+    }
+    if (*p != '"') return false;
+    out[i] = '\0';
     return true;
 }
 
-typedef struct { char ssid[33]; char pass[65]; } wifi_switch_args_t;
-static void delayed_sta_switch_task(void *arg) {
-    wifi_switch_args_t *a = (wifi_switch_args_t *)arg;
-    vTaskDelay(pdMS_TO_TICKS(600));
-    start_sta_connect(a->ssid, a->pass);
-    free(a);
-    vTaskDelete(NULL);
+static void delayed_restart_task(void *arg) {
+    (void)arg;
+    vTaskDelay(pdMS_TO_TICKS(1000));
+    ESP_LOGI(TAG, "Restarting ESP32-C6 to apply Wi-Fi settings...");
+    esp_restart();
 }
 
 static esp_err_t wifi_status_handler(httpd_req_t *req) {
@@ -228,13 +235,22 @@ static esp_err_t wifi_status_handler(httpd_req_t *req) {
 
 static esp_err_t wifi_post_handler(httpd_req_t *req) {
     char body[256];
-    int len = req->content_len < (int)(sizeof(body) - 1) ? req->content_len : (int)(sizeof(body) - 1);
-    int r = httpd_req_recv(req, body, len);
-    if (r <= 0) {
+    int total = req->content_len < (int)(sizeof(body) - 1) ? req->content_len : (int)(sizeof(body) - 1);
+    int received = 0;
+    while (received < total) {
+        int r = httpd_req_recv(req, body + received, total - received);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (r <= 0) {
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Incomplete body");
+            return ESP_FAIL;
+        }
+        received += r;
+    }
+    if (received <= 0) {
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty body");
         return ESP_FAIL;
     }
-    body[r] = '\0';
+    body[received] = '\0';
 
     char ssid[33] = { 0 };
     char pass[65] = { 0 };
@@ -244,23 +260,25 @@ static esp_err_t wifi_post_handler(httpd_req_t *req) {
     }
     extract_json_str(body, "password", pass, sizeof(pass));
 
+    esp_err_t err = ESP_FAIL;
     nvs_handle_t hdl;
     if (nvs_open(SC_WIFI_NVS_NS, NVS_READWRITE, &hdl) == ESP_OK) {
-        nvs_set_str(hdl, "ssid", ssid);
-        nvs_set_str(hdl, "pass", pass);
-        nvs_commit(hdl);
+        err = nvs_set_str(hdl, "ssid", ssid);
+        if (err == ESP_OK) err = nvs_set_str(hdl, "pass", pass);
+        if (err == ESP_OK) err = nvs_commit(hdl);
         nvs_close(hdl);
     }
-
-    httpd_resp_set_type(req, "application/json");
-    httpd_resp_send(req, "{\"ok\":true,\"message\":\"Connecting to Wi-Fi; will fall back to AP on failure\"}", HTTPD_RESP_USE_STRLEN);
-
-    wifi_switch_args_t *args = (wifi_switch_args_t *)malloc(sizeof(wifi_switch_args_t));
-    if (args) {
-        snprintf(args->ssid, sizeof(args->ssid), "%s", ssid);
-        snprintf(args->pass, sizeof(args->pass), "%s", pass);
-        xTaskCreate(delayed_sta_switch_task, "wifi_sw", 4096, args, 5, NULL);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to save Wi-Fi credentials to NVS (%s)", esp_err_to_name(err));
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "NVS save failed");
+        return ESP_FAIL;
     }
+
+    ESP_LOGI(TAG, "Saved Wi-Fi SSID '%s' to NVS — scheduling restart", ssid);
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, "{\"ok\":true,\"restarting\":true,\"message\":\"Saved! Restarting ESP32-C6 to connect in STA mode.\"}", HTTPD_RESP_USE_STRLEN);
+
+    xTaskCreate(delayed_restart_task, "wifi_rst", 3072, NULL, 5, NULL);
     return ESP_OK;
 }
 
@@ -272,8 +290,8 @@ static esp_err_t wifi_forget_handler(httpd_req_t *req) {
         nvs_close(hdl);
     }
     httpd_resp_set_type(req, "application/json");
-    httpd_resp_send(req, "{\"ok\":true,\"mode\":\"AP\"}", HTTPD_RESP_USE_STRLEN);
-    start_ap_fallback("credentials forgotten by user");
+    httpd_resp_send(req, "{\"ok\":true,\"restarting\":true,\"mode\":\"AP\"}", HTTPD_RESP_USE_STRLEN);
+    xTaskCreate(delayed_restart_task, "wifi_rst", 3072, NULL, 5, NULL);
     return ESP_OK;
 }
 

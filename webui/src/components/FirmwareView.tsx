@@ -30,6 +30,8 @@ export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [wifiSsid, setWifiSsid] = useState('');
   const [wifiPass, setWifiPass] = useState('');
+  const [wifiSaving, setWifiSaving] = useState(false);
+  const [wifiMsg, setWifiMsg] = useState<{ text: string; ok: boolean } | null>(null);
   const [wifiStatus, setWifiStatus] = useState<{ mode: string; ssid: string; ip: string }>({
     mode: 'AP',
     ssid: 'SynthCtrl',
@@ -112,39 +114,100 @@ export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
   };
 
   const saveWifiSta = async () => {
-    if (!wifiSsid.trim()) {
-      setStatusMsg('Please enter a Wi-Fi SSID.');
+    const ssid = wifiSsid.trim();
+    if (!ssid) {
+      setWifiMsg({ text: 'Please enter a Wi-Fi SSID.', ok: false });
       return;
     }
+    setWifiSaving(true);
+    setWifiMsg({ text: `Saving "${ssid}"...`, ok: true });
     try {
       const res = await fetch('/api/wifi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ssid: wifiSsid.trim(), password: wifiPass }),
+        body: JSON.stringify({ ssid, password: wifiPass }),
       });
       if (res.ok) {
-        setStatusMsg(`Saved "${wifiSsid.trim()}". ESP32-C6 is connecting in STA mode (will automatically restore AP + Captive Portal if it fails).`);
+        setWifiMsg({
+          text: `Saved "${ssid}"! ESP32-C6 is restarting to connect in STA mode. Reconnect your device to "${ssid}" and open SynthCtrl's new IP (if it fails after 5 retries, the "SynthCtrl" SoftAP will return).`,
+          ok: true,
+        });
       } else {
-        setStatusMsg(`Failed to save Wi-Fi credentials (HTTP ${res.status}).`);
+        setWifiMsg({ text: `Failed to save Wi-Fi credentials (HTTP ${res.status}).`, ok: false });
+        setWifiSaving(false);
       }
     } catch {
-      setStatusMsg('Could not reach ESP32-C6 /api/wifi endpoint (offline preview mode).');
+      setWifiMsg({ text: 'Could not reach ESP32-C6 /api/wifi endpoint (offline preview mode).', ok: false });
+      setWifiSaving(false);
     }
   };
 
   const forgetWifi = async () => {
+    setWifiSaving(true);
     try {
       const res = await fetch('/api/wifi/forget', { method: 'POST' });
       if (res.ok) {
-        setStatusMsg('Wi-Fi credentials cleared. ESP32-C6 is now back in SoftAP + Captive Portal mode (SSID: SynthCtrl).');
+        setWifiMsg({ text: 'Wi-Fi credentials cleared. ESP32-C6 is restarting into SoftAP mode (SSID: SynthCtrl).', ok: true });
+      } else {
+        setWifiMsg({ text: `Failed to clear Wi-Fi (HTTP ${res.status}).`, ok: false });
+        setWifiSaving(false);
       }
     } catch {
-      setStatusMsg('Could not reach ESP32-C6 /api/wifi/forget endpoint.');
+      setWifiMsg({ text: 'Could not reach ESP32-C6 /api/wifi/forget endpoint.', ok: false });
+      setWifiSaving(false);
     }
   };
 
   return (
     <div style="display:flex;flex-direction:column;gap:12px">
+      <div class="panel">
+        <div class="toolbar">
+          <span class="pill" style="color:var(--green)">WI-FI SETTINGS (STA-FIRST + CAPTIVE PORTAL FALLBACK)</span>
+          <span class="pill" style="color:var(--cyan)">
+            MODE: {wifiStatus.mode} · {wifiStatus.ssid} ({wifiStatus.ip})
+          </span>
+        </div>
+        <p style="font-size:12px;color:var(--muted);margin-top:0">
+          On boot, ESP32-C6 connects directly to your saved Wi-Fi network in <strong>STA mode</strong>. If it fails after 5 retries (or no network is saved), it automatically restores the <strong>SynthCtrl</strong> SoftAP and Captive Portal.
+        </p>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          <input
+            class="input"
+            placeholder="Home Wi-Fi SSID"
+            value={wifiSsid}
+            disabled={wifiSaving}
+            onInput={(e) => setWifiSsid((e.target as HTMLInputElement).value)}
+          />
+          <input
+            class="input"
+            type="password"
+            placeholder="Password"
+            value={wifiPass}
+            disabled={wifiSaving}
+            onInput={(e) => setWifiPass((e.target as HTMLInputElement).value)}
+          />
+          <button class="btn active" onClick={saveWifiSta} disabled={wifiSaving}>
+            {wifiSaving ? 'Saving & Restarting...' : 'Save & Restart'}
+          </button>
+          <button class="btn" onClick={forgetWifi} disabled={wifiSaving}>
+            Forget Wi-Fi (AP Mode)
+          </button>
+        </div>
+        {wifiMsg && (
+          <div style={{
+            marginTop: '10px',
+            padding: '10px 12px',
+            borderRadius: '8px',
+            fontSize: '12px',
+            background: wifiMsg.ok ? '#0b2218' : '#2a121c',
+            border: `1px solid ${wifiMsg.ok ? 'var(--green)' : 'var(--red)'}`,
+            color: wifiMsg.ok ? '#bbf7d0' : '#fecdd3',
+          }}>
+            {wifiMsg.text}
+          </div>
+        )}
+      </div>
+
       <div class="panel">
         <div class="toolbar">
           <span class="pill" style="color:var(--cyan)">DUAL-MCU FIRMWARE &amp; GITHUB OTA</span>
@@ -237,35 +300,6 @@ export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
               if (f) uploadBinary('c6', f, f.name);
             }} />
           </label>
-        </div>
-      </div>
-
-      <div class="panel">
-        <div class="toolbar">
-          <span class="pill">WI-FI SETTINGS (STA-FIRST + CAPTIVE PORTAL FALLBACK)</span>
-          <span class="pill" style="color:var(--cyan)">
-            MODE: {wifiStatus.mode} · {wifiStatus.ssid} ({wifiStatus.ip})
-          </span>
-        </div>
-        <p style="font-size:12px;color:var(--muted);margin-top:0">
-          On boot, ESP32-C6 connects directly to your saved Wi-Fi network in <strong>STA mode</strong>. If the connection fails after 5 retries (or no network is saved), it automatically restores the <strong>SynthCtrl</strong> SoftAP and Captive Portal.
-        </p>
-        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-          <input
-            class="input"
-            placeholder="Home Wi-Fi SSID"
-            value={wifiSsid}
-            onInput={(e) => setWifiSsid((e.target as HTMLInputElement).value)}
-          />
-          <input
-            class="input"
-            type="password"
-            placeholder="Password"
-            value={wifiPass}
-            onInput={(e) => setWifiPass((e.target as HTMLInputElement).value)}
-          />
-          <button class="btn active" onClick={saveWifiSta}>Save &amp; Connect</button>
-          <button class="btn" onClick={forgetWifi}>Forget Wi-Fi (AP Mode)</button>
         </div>
       </div>
     </div>
