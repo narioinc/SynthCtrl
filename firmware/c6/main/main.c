@@ -29,7 +29,9 @@ static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
         .payload = (uint8_t *)frame,
         .len     = len,
     };
-    httpd_ws_send_frame_async(s_httpd, s_last_ws_fd, &ws_pkt);
+    if (httpd_ws_send_frame_async(s_httpd, s_last_ws_fd, &ws_pkt) != ESP_OK) {
+        s_last_ws_fd = -1;
+    }
 }
 
 static esp_err_t root_get_handler(httpd_req_t *req) {
@@ -81,6 +83,7 @@ static esp_err_t ws_handler(httpd_req_t *req) {
 static void start_http_server(void) {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.max_uri_handlers = 16;
+    cfg.lru_purge_enable = true;
     if (httpd_start(&s_httpd, &cfg) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to start HTTP server");
         return;

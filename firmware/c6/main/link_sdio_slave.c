@@ -12,12 +12,14 @@
 static const char *TAG = "sc_sdio_c6";
 
 #define SC_SDIO_RX_BUFS     4
+#define SC_SDIO_TX_BUFS     8
 #define SC_SDIO_BUF_SIZE    1088 /* >= SC_PROTO_MAX_FRAME (1034) and 4-byte aligned */
 
 static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_rx_bufs[SC_SDIO_RX_BUFS][SC_SDIO_BUF_SIZE];
-static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_buf[SC_SDIO_BUF_SIZE];
-static sc_c6_sdio_rx_cb_t s_rx_cb = NULL;
-static bool s_started = false;
+static WORD_ALIGNED_ATTR DMA_ATTR uint8_t s_tx_bufs[SC_SDIO_TX_BUFS][SC_SDIO_BUF_SIZE];
+static bool                s_tx_in_use[SC_SDIO_TX_BUFS];
+static sc_c6_sdio_rx_cb_t  s_rx_cb = NULL;
+static bool                s_started = false;
 
 static void sdio_slave_rx_task(void *arg) {
     (void)arg;
@@ -62,8 +64,32 @@ void sc_link_c6_init(sc_c6_sdio_rx_cb_t on_rx) {
     xTaskCreate(sdio_slave_rx_task, "sdio_c6_rx", 4096, NULL, 12, NULL);
 }
 
+static void reclaim_tx_bufs(void) {
+    void *arg = NULL;
+    while (sdio_slave_send_get_finished(&arg, 0) == ESP_OK) {
+        uintptr_t idx = (uintptr_t)arg;
+        if (idx < SC_SDIO_TX_BUFS) {
+            s_tx_in_use[idx] = false;
+        }
+    }
+}
+
 bool sc_link_c6_send_raw(const uint8_t *frame, size_t len) {
     if (!s_started || !frame || len == 0 || len > SC_SDIO_BUF_SIZE) return false;
-    memcpy(s_tx_buf, frame, len);
-    return sdio_slave_transmit(s_tx_buf, len) == ESP_OK;
+    /* Never block the HTTP/WebSocket server task if ESP32-P4 is not draining SDIO */
+    reclaim_tx_bufs();
+    int slot = -1;
+    for (int i = 0; i < SC_SDIO_TX_BUFS; ++i) {
+        if (!s_tx_in_use[i]) {
+            slot = i;
+            break;
+        }
+    }
+    if (slot < 0) return false;
+    memcpy(s_tx_bufs[slot], frame, len);
+    if (sdio_slave_send_queue(s_tx_bufs[slot], len, (void *)(uintptr_t)slot, 0) != ESP_OK) {
+        return false;
+    }
+    s_tx_in_use[slot] = true;
+    return true;
 }

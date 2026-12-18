@@ -121,12 +121,16 @@ export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
     }
     setWifiSaving(true);
     setWifiMsg({ text: `Saving "${ssid}"...`, ok: true });
+    const ac = new AbortController();
+    const timer = window.setTimeout(() => ac.abort(), 6000);
     try {
       const res = await fetch('/api/wifi', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ssid, password: wifiPass }),
+        signal: ac.signal,
       });
+      window.clearTimeout(timer);
       if (res.ok) {
         setWifiMsg({
           text: `Saved "${ssid}"! ESP32-C6 is restarting to connect in STA mode. Reconnect your device to "${ssid}" and open SynthCtrl's new IP (if it fails after 5 retries, the "SynthCtrl" SoftAP will return).`,
@@ -137,7 +141,8 @@ export function FirmwareView({ onOpenFm1Hub }: { onOpenFm1Hub?: () => void }) {
         setWifiSaving(false);
       }
     } catch {
-      setWifiMsg({ text: 'Could not reach ESP32-C6 /api/wifi endpoint (offline preview mode).', ok: false });
+      window.clearTimeout(timer);
+      setWifiMsg({ text: 'Timed out waiting for ESP32-C6 /api/wifi. Make sure you are still connected to the SynthCtrl Wi-Fi and try again.', ok: false });
       setWifiSaving(false);
     }
   };

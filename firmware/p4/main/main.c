@@ -19,7 +19,22 @@ static sc_midi_ring_t s_midi_tx_ring;
 static sc_midi_ring_t s_midi_rx_ring;
 static sc_midi_ring_t s_sysex_rx_ring;
 
+static uint32_t       s_c6_rx_frames = 0;
+
 static void on_c6_frame(const sc_frame_header_t *hdr, const uint8_t *payload) {
+    s_c6_rx_frames++;
+    if (s_c6_rx_frames <= 10u ||
+        hdr->type == SC_MSG_TRANSPORT_PLAY ||
+        hdr->type == SC_MSG_TRANSPORT_STOP ||
+        hdr->type == SC_MSG_MIDI_PANIC ||
+        hdr->type == SC_MSG_PATTERN_SELECT ||
+        hdr->type == SC_MSG_SONG_CONFIG ||
+        hdr->type == SC_MSG_PROJECT_SAVE ||
+        hdr->type == SC_MSG_PROJECT_LOAD ||
+        hdr->type == SC_MSG_TRACK_CONFIG) {
+        ESP_LOGI(TAG, "RX from C6: type=0x%02X len=%u (total=%lu)",
+                 (unsigned)hdr->type, (unsigned)hdr->payload_len, (unsigned long)s_c6_rx_frames);
+    }
     if (sc_p4_ota_handle_frame(hdr, payload)) {
         return;
     }
@@ -80,6 +95,13 @@ void app_main(void) {
                 st.sd_present = sc_sd_is_mounted() ? 1u : 0u;
                 sc_link_p4_send(SC_MSG_PLAYHEAD_TICK, &st, (uint16_t)sizeof(st));
             }
+        }
+        if ((loop_cnt % 1000u) == 0u) {
+            ESP_LOGI(TAG, "Status: sdio=%s usb_midi=%s sd=%s c6_rx_frames=%lu",
+                     sc_link_p4_is_ready() ? "UP" : "DOWN",
+                     sc_usb_midi_host_is_connected() ? "YES" : "NO",
+                     sc_sd_is_mounted() ? "YES" : "NO",
+                     (unsigned long)s_c6_rx_frames);
         }
         loop_cnt++;
         vTaskDelay(pdMS_TO_TICKS(5));
