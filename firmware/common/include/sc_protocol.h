@@ -63,6 +63,8 @@ typedef enum {
     SC_MSG_SD_READ_REQ     = 0x8A, /* null-terminated filename inside /sdcard/fm1 to open & read */
     SC_MSG_SD_READ_NEXT    = 0x8B, /* request next chunk of active SD read file */
     SC_MSG_SD_READ_DATA    = 0x8C, /* 0..960 raw bytes (0 bytes = EOF or open error) */
+    SC_MSG_FM1_FLASH_START  = 0x8D, /* null-terminated filename in /sdcard/fm1 to flash natively on P4 */
+    SC_MSG_FM1_FLASH_STATUS = 0x8E, /* sc_fm1_flash_status_t progress/done/error update */
 
     /* P4 OTA Streaming (0xA0 - 0xAF) */
     SC_MSG_OTA_BEGIN       = 0xA0,
@@ -101,6 +103,12 @@ typedef struct __attribute__((packed)) {
     char    ssid[33];
     char    ip[16];
 } sc_wifi_status_t;
+
+typedef struct __attribute__((packed)) {
+    uint8_t state;     /* 0=idle, 1=running, 2=done, 3=error */
+    uint8_t pct;       /* 0..100 */
+    char    msg[62];   /* null-terminated phase or error description */
+} sc_fm1_flash_status_t;
 
 /** Compute CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF). */
 uint16_t sc_crc16(const uint8_t *data, size_t len);

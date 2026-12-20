@@ -146,6 +146,33 @@ export function Fm1HubView({
       });
   }, [catalog, query, kindFilter, sortBy]);
 
+  const startNativeFlash = (filename: string, label: string): Promise<void> => {
+    if (!transport) return Promise.reject(new Error('Not connected'));
+    return new Promise((resolve, reject) => {
+      const prevHandler = transport.onFm1FlashStatus;
+      transport.onFm1FlashStatus = (st) => {
+        prevHandler?.(st);
+        if (st.state === 1) {
+          setFlashPhase(st.msg || `Flashing ${label}...`);
+          setFlashPct(st.pct);
+        } else if (st.state === 2) {
+          transport.onFm1FlashStatus = prevHandler;
+          setMbootInfo(null);
+          setFlashPhase(st.msg || `Flashed "${label}"!`);
+          setFlashPct(100);
+          session?.probeIdentity(900).then((id) => { if (id) onIdentityUpdated(id); });
+          resolve();
+        } else if (st.state === 3) {
+          transport.onFm1FlashStatus = prevHandler;
+          reject(new Error(st.msg || 'Native P4 FM-1 flash failed'));
+        }
+      };
+      setFlashPhase('Starting native ESP32-P4 USB flasher...');
+      setFlashPct(0);
+      transport.startNativeFm1Flash(filename);
+    });
+  };
+
   const runFlash = async (label: string, filename: string, bytes: Uint8Array, expectedSha?: string, alreadyOnSd = false) => {
     if (!sdPresent) {
       setErrorMsg('MicroSD card required! Insert a FAT32 MicroSD card into the ESP32-P4 slot before downloading or flashing firmware images.');
@@ -156,8 +183,8 @@ export function Fm1HubView({
       return;
     }
     const promptMsg = alreadyOnSd
-      ? `Flash "${label}" directly from /sdcard/fm1/ to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`
-      : `Save "${label}" to /sdcard/fm1/ and flash to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`;
+      ? `Flash "${label}" natively on ESP32-P4 from /sdcard/fm1/ to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`
+      : `Save "${label}" to /sdcard/fm1/ and flash natively on ESP32-P4 to your M-VAVE FM-1?\n\nDo NOT unplug USB power until complete.`;
     if (!window.confirm(promptMsg)) {
       setFlashPhase(null);
       return;
@@ -171,26 +198,15 @@ export function Fm1HubView({
         const ok = await verifySha256(bytes, expectedSha);
         if (!ok) throw new Error('SHA-256 checksum mismatch — download corrupted');
       }
-      setFlashPhase('Validating .fwsc header (AC791N)...');
-      const pkg = new FwscPackage(bytes);
       if (!alreadyOnSd) {
+        setFlashPhase('Validating .fwsc header (AC791N)...');
+        new FwscPackage(bytes);
         setFlashPhase(`Saving ${filename} to MicroSD (/sdcard/fm1/)...`);
         await transport.saveFileToSd(filename, bytes, (pct) => setFlashPct(pct));
         transport.send(SC_MSG.SD_LIST_REQ);
       }
 
-      const newId = await session.flashPackage(
-        pkg,
-        (phase, pct) => {
-          setFlashPhase(phase);
-          setFlashPct(pct);
-        },
-        mbootInfo !== null
-      );
-      setMbootInfo(null);
-      if (newId) onIdentityUpdated(newId);
-      setFlashPhase(`Done! Saved to SD & flashed "${label}" (${newId || pkg.product}).`);
-      setFlashPct(100);
+      await startNativeFlash(filename, label);
     } catch (e) {
       setFlashPhase(null);
       setErrorMsg(`Flash failed: ${(e as Error).message}`);
@@ -199,19 +215,7 @@ export function Fm1HubView({
 
   const flashFromSd = async (filename: string) => {
     if (!sdPresent || !transport || !wsConnected || busy) return;
-    setErrorMsg(null);
-    setFlashPhase(`Reading ${filename} from MicroSD...`);
-    setFlashPct(0);
-    try {
-      const bytes = await transport.readFileFromSd(filename, (n) => {
-        setFlashPhase(`Reading ${filename} from MicroSD (${Math.round(n / 1024)} KB)...`);
-        setFlashPct(Math.min(95, Math.round((n / (650 * 1024)) * 100)));
-      });
-      await runFlash(filename, filename, bytes, undefined, true);
-    } catch (e) {
-      setFlashPhase(null);
-      setErrorMsg(`SD read failed: ${(e as Error).message}`);
-    }
+    await runFlash(filename, filename, new Uint8Array(0), undefined, true);
   };
 
   const flashFromHub = async (fw: HubFirmware) => {
@@ -437,7 +441,7 @@ export function Fm1HubView({
                 }}
               >
                 <div>
-                  {cardUrl && (
+                  {cardUrl ? (
                     <div style="margin:-12px -12px 10px;border-radius:6px 6px 0 0;overflow:hidden;background:#070c17;border-bottom:1px solid var(--border)">
                       <img
                         src={cardUrl}
@@ -446,10 +450,57 @@ export function Fm1HubView({
                         decoding="async"
                         style="width:100%;height:140px;object-fit:cover;display:block"
                         onError={(e) => {
-                          const wrap = (e.currentTarget as HTMLImageElement).parentElement;
-                          if (wrap) wrap.style.display = 'none';
+                          const img = e.currentTarget as HTMLImageElement;
+                          img.style.display = 'none';
+                          const fb = img.nextElementSibling as HTMLElement | null;
+                          if (fb) fb.style.display = 'flex';
                         }}
                       />
+                      <div
+                        style={{
+                          display: 'none',
+                          width: '100%',
+                          height: '140px',
+                          background: `linear-gradient(135deg, ${fw.color || '#1e293b'}38 0%, #070c17 100%)`,
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                          padding: '12px',
+                          textAlign: 'center',
+                        }}
+                      >
+                        <span style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '0.04em', color: fw.color || 'var(--cyan)' }}>
+                          {fw.name}
+                        </span>
+                        <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.1em">
+                          M-VAVE FM-1 · {fw.kind || 'firmware'}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div
+                      style={{
+                        margin: '-12px -12px 10px',
+                        borderRadius: '6px 6px 0 0',
+                        height: '140px',
+                        background: `linear-gradient(135deg, ${fw.color || '#0ea5e9'}33 0%, #091224 65%, #070c17 100%)`,
+                        borderBottom: '1px solid var(--border)',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        gap: '6px',
+                        padding: '12px',
+                        textAlign: 'center',
+                      }}
+                    >
+                      <span style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '0.04em', color: fw.color || 'var(--cyan)' }}>
+                        {fw.name}
+                      </span>
+                      <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.1em">
+                        M-VAVE FM-1 · {fw.kind || 'firmware'}
+                      </span>
                     </div>
                   )}
                   <div class="track-row" style="margin-bottom:4px">

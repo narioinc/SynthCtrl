@@ -40,6 +40,8 @@ export const SC_MSG = {
   SD_READ_REQ: 0x8a,
   SD_READ_NEXT: 0x8b,
   SD_READ_DATA: 0x8c,
+  FM1_FLASH_START: 0x8d,
+  FM1_FLASH_STATUS: 0x8e,
 } as const;
 
 export function crc16(data: Uint8Array, len: number): number {
@@ -105,6 +107,12 @@ export function decodePlayhead(payload: Uint8Array): PlayheadStatus | null {
   };
 }
 
+export interface Fm1FlashStatus {
+  state: number; // 0=idle, 1=running, 2=done, 3=error
+  pct: number;   // 0..100
+  msg: string;
+}
+
 export class SynthCtrlTransport {
   private ws: WebSocket | null = null;
   private reconnectTimer: number | null = null;
@@ -113,6 +121,7 @@ export class SynthCtrlTransport {
   public onConnectionChange?: (ok: boolean) => void;
   public onSysExPacket?: (usbMidiPkts: Uint8Array) => void;
   public onSdList?: (files: string[]) => void;
+  public onFm1FlashStatus?: (st: Fm1FlashStatus) => void;
   private sdReadWaiter: ((chunk: Uint8Array) => void) | null = null;
 
   connect(): void {
@@ -155,6 +164,13 @@ export class SynthCtrlTransport {
           const w = this.sdReadWaiter;
           this.sdReadWaiter = null;
           if (w) w(new Uint8Array(payload));
+        } else if (type === SC_MSG.FM1_FLASH_STATUS && payload.length >= 3) {
+          const state = payload[0];
+          const pct = payload[1];
+          let end = 2;
+          while (end < payload.length && payload[end] !== 0) end++;
+          const msg = new TextDecoder().decode(payload.subarray(2, end));
+          this.onFm1FlashStatus?.({ state, pct, msg });
         }
       };
     } catch {
@@ -207,6 +223,13 @@ export class SynthCtrlTransport {
     for (let off = 0; off < out.length; off += 960) {
       this.send(SC_MSG.LIVE_MIDI, out.subarray(off, Math.min(out.length, off + 960)));
     }
+  }
+
+  /** Trigger native ESP32-P4 PSRAM -> USB Host MIDI flashing from /sdcard/fm1/<filename>. */
+  startNativeFm1Flash(filename: string): void {
+    const safeName = filename.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+    const nameBytes = new TextEncoder().encode(safeName + '\0');
+    this.send(SC_MSG.FM1_FLASH_START, nameBytes);
   }
 
   /** Save a file (.fwsc or .bin backup) to /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */

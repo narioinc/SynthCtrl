@@ -7,6 +7,7 @@ idf_component_register(
         "link_sdio_host.c"
         "ota_receiver.c"
         "sd_storage.c"
+        "fm1_flasher.c"
         "c6_sdio_flasher.c"
     INCLUDE_DIRS
         "."
