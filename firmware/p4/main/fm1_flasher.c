@@ -422,10 +422,23 @@ static void fm1_flash_task(void *arg) {
         goto cleanup;
     }
 
-    /* Strip 20-byte product header markers to reconstruct raw AC791N image */
+    /* Strip 20-byte product header markers and decode package product ID (e.g. FM-1_900 / FM-1_901) */
+    char pkg_product[24] = { 0 };
+    size_t prod_len = 0u;
+    bool prod_ended = false;
     for (size_t i = 0; i < FWSC_ROWS; ++i) {
         memcpy(image + (i * FWSC_ROW_DATA), file_buf + (i * FWSC_ROW_SIZE), FWSC_ROW_DATA);
+        uint8_t marker = file_buf[(i * FWSC_ROW_SIZE) + FWSC_ROW_DATA];
+        if (marker == 125u) {
+            prod_ended = true;
+        } else if (!prod_ended && prod_len < sizeof(pkg_product) - 1u) {
+            uint8_t ch = (uint8_t)((marker - (uint8_t)i - 1u) & 0xFFu);
+            if (ch >= 32u && ch <= 126u) {
+                pkg_product[prod_len++] = (char)ch;
+            }
+        }
     }
+    pkg_product[prod_len] = '\0';
     memcpy(image + FWSC_HEAD_IMAGE, file_buf + FWSC_HEAD_FILE, (size_t)fsize - FWSC_HEAD_FILE);
     free(file_buf);
     file_buf = NULL;
@@ -452,6 +465,15 @@ static void fm1_flash_task(void *arg) {
 
     bool already_loader = (strncasecmp(cur_id, "ota-", 4) == 0);
     bool is_mboot = already_loader ? probe_mboot(raw_s, sys_s) : false;
+
+    if (!already_loader && pkg_product[0] != '\0' && strcasecmp(cur_id, pkg_product) != 0) {
+        char emsg[62];
+        snprintf(emsg, sizeof(emsg), "ID %s != %s — use m-bootloader MIDI mode", cur_id, pkg_product);
+        ESP_LOGW(TAG, "Product ID mismatch: FM-1 is '%s', .fwsc is '%s' — enter m-bootloader -> PLAY (MIDI mode)",
+                 cur_id, pkg_product);
+        send_status(3u, 0u, emsg);
+        goto cleanup;
+    }
 
     if (!already_loader) {
         send_status(1u, 0u, "Staging OTA loader (native P4 USB)...");
