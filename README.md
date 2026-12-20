@@ -18,20 +18,30 @@
 
 ## Highlights
 
-- **Zero Desktop Software & Smart Wi-Fi**: Connects directly to your saved home Wi-Fi in **STA mode** on boot; if no network is saved or connection fails, it automatically starts the `SynthCtrl` SoftAP with a **Captive Portal** so you can configure Wi-Fi from any phone, tablet, or laptop browser.
+- **Zero Desktop Software, mDNS & Ultra-Low-Latency Wi-Fi**: Connects directly to your saved Wi-Fi in **STA mode** (`WIFI_PS_NONE` + `TCP_NODELAY`) and advertises **`http://synthctrl.local`** (mDNS) + **UDP 5006** discovery. If no Wi-Fi is saved or connection fails, it automatically starts the `SynthCtrl` SoftAP + **Captive Portal** so you can configure Wi-Fi from any phone, tablet, or laptop browser.
 - **Tight Timing, Zero-Latency Dual-MCU Split (Pure USB Host MIDI)**:
-  - **ESP32-P4** (Core 1 dedicated at 480 PPQN via hardware `gptimer`, zero heap allocations, lock-free SPSC ring buffer to Core 0 USB Host MIDI) drives **any class-compliant USB-MIDI synth** with zero wireless-MIDI latency.
-  - **ESP32-C6FH8** handles Wi-Fi 6 (STA-first + Captive Portal fallback), the embedded Web UI, WebSocket state sync, and GitHub Releases OTA—never interfering with P4's real-time MIDI clock.
-- **8 Independent Tracks (1 MIDI Channel Each)**:
-  - Run up to **8 simultaneous tracks** (defaulting to MIDI Channels 1–8, remappable 1–16), each with its own independent sequencer, pattern length, clock division, swing, and CC automation lanes.
-- **Seamless Piano Roll ↔ 8×8 Pad Matrix Switching**:
-  - Switch any track instantaneously between a **polyphonic Piano Roll** (complex chords, variable gate lengths, ties, microtiming, velocity/probability/CC lanes, scale-fold) and an **8×8 (64-pad) Matrix** (velocity-sensitive drum/sample pads, step sequencer, isomorphic scale/chord pads, scene launcher).
+  - **ESP32-P4** (Core 1 dedicated at 480 PPQN via hardware `gptimer`, zero heap allocations, lock-free SPSC ring buffer to Core 0 USB Host MIDI) drives **any class-compliant USB-MIDI synth** — both direct and behind the Waveshare board's onboard `CH334F` 4-port USB hub (automatic FS/LS-only `HCFG.fslssupp=1` mode).
+  - **ESP32-C6FH8** handles Wi-Fi 6, the embedded gzipped Preact Web UI (**Dark & Light themes**), WebSocket state sync, and GitHub Releases OTA — with automatic P4 ↔ C6 SDIO reconnect on reboot.
+- **Silky 60/120 Hz GPU-Composited UI**:
+  - Monotonic frequency-locked 480-PPQN playhead (`translate3d` GPU overlays, zero canvas redraws and zero Preact re-renders during playback) across the **Piano Roll**, **Velocity & up to 4 simultaneous CC lanes**, and the **Drum Step + Euclidean** strip, plus instant 0 ms DOM pad flash.
+- **8 Independent Tracks (1 MIDI Channel Each)** & **Piano Roll ↔ 8×8 Pad Matrix**:
+  - Run up to **8 simultaneous tracks** (MIDI Channels 1–16) with odd 1–64 step polyrhythms, probability, ratchets, microtiming, 8 live patterns (`P1–P8`), Song Mode, and instant switching between the **Piano Roll** and **8×8 Pad Matrix** (Drums, Step + Euclidean, Isomorphic Scale, Scenes).
+- **Native ESP32-P4 M-VAVE FM-1 Firmware Flasher**:
+  - Browse 500+ community firmwares from [The Firmware Hub](https://thefirmwarehub.com) with full card artwork, archive `.fwsc` images to the MicroSD card (`/sdcard/fm1/`), and flash natively from ESP32-P4's 32 MB PSRAM directly over USB Host MIDI (~10–15 s, zero Wi-Fi round-trips, auto-skips download when the exact `<firmware>-<version>.fwsc` is already cached on SD).
 - **8-Slot Synth MIDI Mapping Presets**:
-  - **Slot 1**: **M-VAVE FM-1 (Sloop)** — 4-track groovebox channels, Bank Select (`CC 0`), Drum Delay (`CC 94`), drum pad map.
-  - **Slot 2**: **M-VAVE FM-1 (Jiant)** — `EDIT 1` / `EDIT 2` macro knobs (`CC 16–23`), automation shortcuts.
-  - **Slots 3–8**: **6 user-configurable preset slots** (editable, cloneable, JSON import/export, persisted in flash) for other M-VAVE FM-1 firmwares or any 8-track / class-compliant USB MIDI synth.
-- **Dual-USB Flashing + In-UI GitHub Releases OTA**:
-  - Separate ESP-IDF firmwares for **ESP32-P4** and **ESP32-C6** flashable over two USB connections—and updatable directly from the Web UI using published GitHub Releases with SHA-256 verification and automatic rollback protection.
+  - **Slot 1**: **M-VAVE FM-1 (Sloop)** · **Slot 2**: **M-VAVE FM-1 (Jiant)** · **Slots 3–8**: 6 user-configurable slots with live ADSR/macro sliders, dual LFOs, and JSON import/export.
+- **Single-Cable Flashing + In-UI GitHub Releases OTA**:
+  - Flash both ESP32-P4 and ESP32-C6 over a **single USB-C cable** (`tools/flash_all_via_p4.sh` via onboard SDIO ROM flasher) or update wirelessly from the **Wi-Fi & OTA** tab using published [GitHub Releases](https://github.com/narioinc/SynthCtrl/releases).
+
+## Web UI Preview (Dark & Light Themes)
+
+<p align="center">
+  <img src="docs/static/img/screenshots/ui-piano-roll.png" alt="SynthCtrl Dark Theme — Piano Roll and CC Lanes" width="49%" />
+  <img src="docs/static/img/screenshots/ui-piano-roll-light.png" alt="SynthCtrl Light Theme — Piano Roll and CC Lanes" width="49%" />
+</p>
+<p align="center">
+  <img src="docs/static/img/screenshots/ui-fm1-hub-ready.png" alt="SynthCtrl FM-1 Hub — Native ESP32-P4 Flasher & Artwork" width="100%" />
+</p>
 
 ---
 

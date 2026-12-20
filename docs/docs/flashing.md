@@ -51,17 +51,23 @@ Connect a 3.3V USB-to-UART adapter to the **`P2`** pads above (`TXD` → Pin 2 `
 ./tools/flash_c6.sh /dev/ttyUSB0
 ```
 
-## Updating Directly from the Web UI (GitHub Releases OTA)
+## Wi-Fi Discovery & Updating Directly from the Web UI (GitHub Releases OTA)
 
-![SynthCtrl Firmware and GitHub Releases OTA View](/img/screenshots/ui-firmware-ota.png)
+![SynthCtrl Wi-Fi Settings and GitHub Releases OTA View](/img/screenshots/ui-firmware-ota.png)
 
+### Finding SynthCtrl on Your Network
+- **mDNS:** Open **`http://synthctrl.local`** from any phone, tablet, or computer on the same Wi-Fi network.
+- **UDP Discovery (Port `5006`):** Broadcast `"SYNTHCTRL_DISCOVER"` to UDP port `5006` and ESP32-C6 replies with a JSON payload containing its `ip`, `hostname`, `mode` (`STA`/`AP`), and firmware `version`.
+- **First-Time Wi-Fi Setup:** If no Wi-Fi network is saved (or connection fails), connect to the **`SynthCtrl`** hotspot (password: `synthctrl`), open the **`Wi-Fi & OTA`** tab, enter your Wi-Fi SSID & password, and click **Save & Connect**. ESP32-C6 saves the credentials to NVS and automatically restarts into STA mode.
+
+### Over-the-Air Updates
 Once both chips are running SynthCtrl, you do not need USB cables for routine updates:
 
-1. Open the **Firmware** tab in the SynthCtrl Web UI.
+1. Open the **`Wi-Fi & OTA`** tab in the SynthCtrl Web UI.
 2. Click **Check for Updates** — ESP32-C6 queries `https://api.github.com/repos/narioinc/SynthCtrl/releases/latest` and downloads `manifest.json`.
-3. Click **Update Both (P4 + C6)**:
+3. Click **Update Both (P4 + C6)** (or upload individual `.bin` files):
    - **Step 1 (P4 First)**: C6 verifies the SHA-256 checksum and streams `synthctrl-p4-app.bin` over SDIO into P4's inactive OTA slot. P4 reboots and confirms healthy boot.
-   - **Step 2 (C6 Next)**: C6 flashes the updated LittleFS Web UI and `synthctrl-c6-app.bin` into its inactive OTA slot, then reboots.
+   - **Step 2 (C6 Next)**: C6 flashes `synthctrl-c6-app.bin` (which bundles the gzipped Web UI) into its inactive OTA slot and reboots; **ESP32-P4 automatically detects the C6 reboot and re-establishes the 4-bit SDIO link** within ~1 second.
    - Both chips enable `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y` so a bad image automatically reverts to the previous working slot.
 4. **Offline / SoftAP Mode**: If SynthCtrl is not connected to home Wi-Fi, download the release binaries from [GitHub Releases](https://github.com/narioinc/SynthCtrl/releases) and upload them directly in the Web UI.
 

@@ -173,7 +173,7 @@ export function PadMatrix({
       </div>
 
       {padMode === 'step' && (
-        <div style="margin-bottom:14px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)">
+        <div style="margin-bottom:14px;padding:10px;border-radius:8px;background:var(--panel-inset);border:1px solid var(--border)">
           <div class="toolbar">
             <span class="pill" style="color:var(--cyan)">
               PAD {selectedPad + 1}: {activePadDef.label} (Note {activePadDef.note})
@@ -266,8 +266,8 @@ export function PadMatrix({
               ref={(el) => { padBtnRefs.current[idx] = el; }}
               class="pad-cell"
               style={{
-                borderColor: isSelected ? '#f8fafc' : `${pad.color}66`,
-                background: isSelected ? `${pad.color}33` : '#131d33',
+                borderColor: isSelected ? 'var(--cyan)' : `${pad.color}66`,
+                background: isSelected ? `${pad.color}33` : 'var(--pad-bg)',
               }}
               onPointerDown={(e) => triggerPad(idx, e)}
             >

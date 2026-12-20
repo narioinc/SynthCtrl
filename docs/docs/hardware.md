@@ -32,6 +32,23 @@ The Waveshare board hardwires the ESP32-P4 and ESP32-C6 over a 4-bit SDIO bus, s
 | `SDIO_D3` | `GPIO17` | SDIO Data 3 |
 | `C6_RESET` | `GPIO54` | Active-low reset/enable for ESP32-C6 |
 
+## USB-A Host Ports & `HOST` / `DEVICE` Jumper
+
+The Waveshare board routes the ESP32-P4's High-Speed USB OTG port (`USBD_P`/`N`) through an analog USB mux (`U15` `FSUSB42UMX`) to either a direct USB-A port or the onboard **`CH334F` 4-port USB 2.0 Hub**. Note that Waveshare inverted the jumper silkscreen between board revisions:
+
+| Board Revision | ESP32-P4 Silicon | Jumper on **`HOST`** | Jumper on **`DEVICE`** |
+|---|---|---|---|
+| **Rev 1.1** | `v1.3` | 3 ports via `CH334F` Hub | USB Port 1 (direct to P4) |
+| **Rev 1.2** | `v3.1` | USB Port 1 (direct to P4) | **3 ports via `CH334F` Hub** *(recommended)* |
+
+:::tip Full-Speed USB-MIDI Synths Behind the `CH334F` Hub
+ESP-IDF's USB Host hub driver does not yet implement High-Speed Transaction Translators (TT) for Full-Speed devices behind a High-Speed hub. SynthCtrl automatically sets **`HCFG.fslssupp = 1`** on ESP32-P4's HS OTG controller so the `CH334F` hub negotiates cleanly at Full-Speed (12 Mbps) — allowing **all 3 hub ports**, the direct USB-A port, and the Type-C `USB` port (`BIT0 | BIT1`) to work seamlessly with the M-VAVE FM-1 and any class-compliant USB-MIDI synth.
+:::
+
+## MicroSD Card Power (`LDO_VO4`)
+
+The onboard MicroSD (TF) slot uses SDMMC Slot 0 (`GPIO39–44`) with IO pad voltage supplied by the ESP32-P4's internal **`LDO_VO4`** regulator (`sd_pwr_ctrl_new_on_chip_ldo`, channel 4) and DMA-aligned buffers (`SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF`) for reliable high-speed FAT32 reads and writes.
+
 ## Flash Partition Layouts
 
 ### ESP32-P4 (16 MB Flash)

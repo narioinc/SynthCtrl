@@ -527,7 +527,7 @@ export function Fm1HubView({
                     {fw.version ? ` · v${fw.version}` : ''}
                     {sizeKb ? ` · ${sizeKb}` : ''}
                   </div>
-                  <p style="font-size:11.5px;color:#cbd5e1;margin:0 0 10px;line-height:1.4">
+                  <p style="font-size:11.5px;color:var(--muted);margin:0 0 10px;line-height:1.4">
                     {fw.what ? (fw.what.length > 150 ? `${fw.what.slice(0, 147)}...` : fw.what) : 'Community FM-1 firmware.'}
                   </p>
                 </div>

@@ -7,6 +7,7 @@ interface PianoRollProps {
   allTracks: TrackState[];
   playheadClock: PlayheadClock;
   playing: boolean;
+  theme?: 'dark' | 'light';
   scaleRoot: number;
   scaleName: string;
   onUpdateNotes: (notes: NoteEvent[]) => void;
@@ -37,6 +38,7 @@ export function PianoRoll({
   allTracks,
   playheadClock,
   playing,
+  theme = 'dark',
   scaleRoot,
   scaleName,
   onUpdateNotes,
@@ -73,6 +75,7 @@ export function PianoRoll({
 
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, totalWidth, totalHeight);
+    const isLight = theme === 'light';
 
     // 1. Background pitch rows + piano keyboard strip
     for (let r = 0; r < NUM_ROWS; r++) {
@@ -83,18 +86,22 @@ export function PianoRoll({
       const inScale = scaleSet.has((pitch - scaleRoot + 120) % 12);
 
       // Grid row background
-      ctx.fillStyle = isBlack ? '#090f1d' : inScale ? '#0f192d' : '#0b1222';
+      ctx.fillStyle = isLight
+        ? (isBlack ? '#e2e8f0' : inScale ? '#ffffff' : '#f1f5f9')
+        : (isBlack ? '#090f1d' : inScale ? '#0f192d' : '#0b1222');
       ctx.fillRect(KEY_W, y, totalWidth - KEY_W, ROW_H);
 
       // Row divider
-      ctx.strokeStyle = pc === 0 ? '#334155' : '#182235';
+      ctx.strokeStyle = isLight
+        ? (pc === 0 ? '#94a3b8' : '#cbd5e1')
+        : (pc === 0 ? '#334155' : '#182235');
       ctx.beginPath();
       ctx.moveTo(KEY_W, y + ROW_H);
       ctx.lineTo(totalWidth, y + ROW_H);
       ctx.stroke();
 
       // Piano key
-      ctx.fillStyle = isBlack ? '#1e293b' : '#cbd5e1';
+      ctx.fillStyle = isBlack ? '#1e293b' : (isLight ? '#f8fafc' : '#cbd5e1');
       ctx.fillRect(0, y, KEY_W - 2, ROW_H - 1);
       if (pc === 0 || pc === scaleRoot) {
         ctx.fillStyle = isBlack ? '#e2e8f0' : '#0f172a';
@@ -107,7 +114,9 @@ export function PianoRoll({
     // 2. Vertical step grid lines
     for (let s = 0; s <= track.lengthSteps; s++) {
       const x = KEY_W + s * STEP_W;
-      ctx.strokeStyle = s % 4 === 0 ? '#334155' : '#182235';
+      ctx.strokeStyle = isLight
+        ? (s % 4 === 0 ? '#94a3b8' : '#cbd5e1')
+        : (s % 4 === 0 ? '#334155' : '#182235');
       ctx.lineWidth = s % 4 === 0 ? 1.2 : 1;
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -117,7 +126,7 @@ export function PianoRoll({
 
     // 3. Ghost notes from other tracks
     if (showGhosts) {
-      ctx.fillStyle = 'rgba(148, 163, 184, 0.16)';
+      ctx.fillStyle = isLight ? 'rgba(71, 85, 105, 0.22)' : 'rgba(148, 163, 184, 0.16)';
       for (const other of allTracks) {
         if (other.id === track.id) continue;
         for (const n of other.notes) {
@@ -152,7 +161,7 @@ export function PianoRoll({
         ctx.fillText(label, x + 4, y + 12);
       }
     }
-  }, [track, allTracks, scaleRoot, scaleName, showGhosts, selectedId, totalWidth, totalHeight]);
+  }, [track, allTracks, scaleRoot, scaleName, showGhosts, selectedId, totalWidth, totalHeight, theme]);
 
   /* Dedicated 60/120 Hz GPU-composited playhead animation (zero canvas redraws, zero React re-renders) */
   useEffect(() => {
@@ -439,7 +448,7 @@ export function PianoRoll({
 
       {showVelLane && (
         <div
-          style="margin-top:10px;padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)"
+          style="margin-top:10px;padding:10px;border-radius:8px;background:var(--panel-inset);border:1px solid var(--border)"
           onPointerUp={() => { paintingVelRef.current = false; }}
           onPointerLeave={() => { paintingVelRef.current = false; }}
         >
@@ -455,7 +464,7 @@ export function PianoRoll({
                 return (
                   <div
                     key={s}
-                    style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;cursor:ns-resize;display:flex;align-items:flex-end"
+                    style="flex:1;min-width:16px;height:100%;background:var(--step-bg);border:1px solid var(--border);border-radius:3px;cursor:ns-resize;display:flex;align-items:flex-end"
                     title={`Step ${s + 1}: ${maxV !== null ? `Vel ${maxV}` : 'no note'}`}
                     onPointerDown={(e) => { paintingVelRef.current = true; setStepVelocity(s, e); }}
                     onPointerMove={(e) => { if (paintingVelRef.current) setStepVelocity(s, e); }}
@@ -486,7 +495,7 @@ export function PianoRoll({
           {track.ccLanes.map((lane, laneIdx) => {
             const color = LANE_COLORS[laneIdx % LANE_COLORS.length];
             return (
-              <div key={laneIdx} style="padding:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border)">
+              <div key={laneIdx} style="padding:10px;border-radius:8px;background:var(--panel-inset);border:1px solid var(--border)">
                 <div class="toolbar" style="margin-bottom:8px">
                   <span class="pill" style={{ color }}>
                     CC LANE {laneIdx + 1} ({track.lengthSteps} STEPS)
@@ -559,7 +568,7 @@ export function PianoRoll({
                       return (
                         <div
                           key={s}
-                          style="flex:1;min-width:16px;height:100%;background:#131c31;border:1px solid var(--border);border-radius:3px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
+                          style="flex:1;min-width:16px;height:100%;background:var(--step-bg);border:1px solid var(--border);border-radius:3px;position:relative;cursor:ns-resize;display:flex;align-items:flex-end"
                           title={`Lane ${laneIdx + 1} · Step ${s + 1}: ${v !== null ? v : 'empty'} (dbl-click to clear)`}
                           onPointerDown={(e) => { paintingCcRef.current = laneIdx; setStepCc(laneIdx, s, e); }}
                           onPointerMove={(e) => { if (paintingCcRef.current === laneIdx) setStepCc(laneIdx, s, e); }}

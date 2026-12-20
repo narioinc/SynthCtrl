@@ -14,21 +14,25 @@ SynthCtrl includes a built-in **standalone M-VAVE FM-1 firmware flasher** powere
 SynthCtrl works with **any** class-compliant USB-MIDI synthesizer for sequencing. The **`⚡ FM-1 Hub`** tab stays completely hidden until an M-VAVE FM-1 actually answers the USB-MIDI SysEx identity probe (`CMD 0x11`).
 :::
 
-## How It Works
+## How It Works (Native ESP32-P4 PSRAM Flasher)
 
-Unlike browser-only flashers that depend on Chrome's Web MIDI API, SynthCtrl tunnels the M-VAVE / JieLi AC791N SysEx update protocol straight through its dual-MCU link:
+Once a `.fwsc` package is saved to `/sdcard/fm1/` on the ESP32-P4's MicroSD card, **ESP32-P4 performs the entire USB-MIDI flash natively from its 32 MB PSRAM** (`fm1_flasher.c`) — with **zero Wi-Fi, ESP32-C6, SDIO, or browser round-trips per chunk**:
 
 ```text
-Browser / Phone UI  <── WebSocket (SC frames) ──>  ESP32-C6FH8 (Wi-Fi + Web UI)
-(thefirmwarehub.com)                                      │
-                                                  4-bit SDIO (20 MHz)
-                                                          ▼
-MicroSD Card (.fwsc / .bin)  <── FATFS ──>  ESP32-P4 (USB Host + Sequencer)
-       /sdcard/fm1/                                       │
-                                            USB-MIDI SysEx (4-byte packets)
-                                                          ▼
-                                             M-VAVE FM-1 (JieLi AC791N)
+Browser / Phone UI  <── Progress (SC_MSG_FM1_FLASH_STATUS) ──>  ESP32-C6FH8 (Wi-Fi + Web UI)
+(1x download if not cached)                                            │
+                                                               4-bit SDIO (20 MHz)
+                                                                       ▼
+MicroSD Card (/sdcard/fm1/)  ──>  ESP32-P4 (32 MB PSRAM + 1024 B USB Bulk OUT DMA)
+                                                                       │
+                                                   Direct USB-MIDI SysEx (< 1 ms/chunk)
+                                                                       ▼
+                                                        M-VAVE FM-1 (JieLi AC791N)
 ```
+
+Because every `FM1_CMD_READ` chunk is served directly from ESP32-P4 PSRAM over 1024-byte USB Bulk OUT DMA transfers:
+- Flashing completes in **~10–15 seconds** (matching desktop Web MIDI speed).
+- Flashing continues safely to 100% even if your phone or tablet locks its screen mid-flash.
 
 ## Prerequisites
 
@@ -63,17 +67,18 @@ Check the status bar at the top of the FM-1 Hub:
 ### 3. (Recommended) Back Up First
 If you are in `m-bootloader` MIDI mode and haven't backed up yet, click **Backup Flash to SD** before flashing. See [Full Flash Backup & Troubleshooting](./backup-troubleshooting).
 
-### 4. Download & Flash, Upload Local `.fwsc`, or Re-Flash Offline from MicroSD
-- **From The Firmware Hub:** Use the search box, category dropdown, and sort menu (*Most Installed*, *Most Stars*, *Newest*), then click **Download & Flash** on any firmware card.
+### 4. Download & Flash, Instant SD Cache Re-Flash, or Upload Local `.fwsc`
+- **From The Firmware Hub (with automatic SD cache detection):** Browse 500+ firmwares with full card artwork (`fw.card` and `/img/<id>.png`), search/filter/sort, and click **Download & Flash**.
+  - If the exact `<firmware>-<version>.fwsc` is **already saved in `/sdcard/fm1/`**, the card displays a green **`ON SD`** badge and an **`⚡ Flash from SD (Cached)`** button — clicking it **skips downloading and Wi-Fi uploading completely** and flashes straight from ESP32-P4 PSRAM!
 - **From a local file:** Click **Save & Flash Local `.fwsc`** and pick a `.fwsc` package from your device.
-- **Offline from MicroSD (no internet needed):** Click any saved cyan **`⚡ *.fwsc`** button in the **Saved on SD (`/sdcard/fm1/`)** bar. SynthCtrl reads the file straight off the ESP32-P4 MicroSD card (`SC_MSG_SD_READ_*`), re-validates its `AC791N` header, and flashes it directly without re-downloading or rewriting to SD. *(You can also copy `.fwsc` files directly into `/sdcard/fm1/` using a PC card reader.)*
+- **Offline from MicroSD (no internet needed):** Click any saved cyan **`⚡ *.fwsc`** button in the **Saved on SD (`/sdcard/fm1/`)** bar. ESP32-P4 loads the file directly from `/sdcard/fm1/` into PSRAM and flashes it immediately with zero Wi-Fi file transfer. *(You can also copy `.fwsc` files directly into `/sdcard/fm1/` using a PC card reader.)*
 
 ### 5. What Happens During Flashing
 Playback is automatically stopped, and SynthCtrl runs these checks before touching the FM-1:
-1. **SHA-256 verification** (for Firmware Hub downloads) to catch corrupted transfers.
-2. **`.fwsc` header validation** — strips the 20-byte product markers, LFSR-decodes the 64-byte header, checks CRC-16/XMODEM, image length, and confirms the target chip is `AC791N`.
-3. **MicroSD archive** — streams the verified file to `/sdcard/fm1/<filename>`.
-4. **USB-MIDI SysEx transfer** — kicks the FM-1 (`F0 22 24 35 7F F7`) and serves its `CMD 0x30` read requests until the FM-1 completes and reboots.
+1. **SHA-256 verification** (for new Firmware Hub downloads) to catch corrupted transfers.
+2. **MicroSD archive** — saves new downloads to `/sdcard/fm1/<firmware>-<version>.fwsc` (skipped automatically when already cached on SD).
+3. **Native ESP32-P4 `.fwsc` validation** — ESP32-P4 loads the file into 32 MB PSRAM, strips the 20-byte product markers, LFSR-decodes the 64-byte header, verifies CRC-16/XMODEM, image length, and `AC791N` chip magic.
+4. **Native USB-MIDI SysEx transfer** — ESP32-P4 probes FM-1 identity (`CMD 0x11`) and `m-bootloader` (`CMD 0x12`), kicks the FM-1 (`F0 22 24 35 7F F7`), serves Stage 1 + Stage 2 directly from PSRAM over 1024-byte USB Bulk OUT DMA, and streams progress back to the Web UI until the FM-1 reboots.
 
 :::warning Do Not Unplug Power
 Keep both SynthCtrl and the FM-1 powered and connected until the progress bar reaches **100%** and the **FM-1's own screen finishes rebooting**.

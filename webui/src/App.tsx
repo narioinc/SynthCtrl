@@ -31,6 +31,18 @@ export function App() {
   const [fm1Identity, setFm1Identity] = useState<string | null>(null);
   const [sdFiles, setSdFiles] = useState<string[]>([]);
   const [isApMode, setIsApMode] = useState(false);
+  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
+    try {
+      return localStorage.getItem('sc_theme') === 'light' ? 'light' : 'dark';
+    } catch {
+      return 'dark';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', theme);
+    try { localStorage.setItem('sc_theme', theme); } catch { /* ignore */ }
+  }, [theme]);
   const undoStackRef = useRef<NoteEvent[][]>([]);
   const transportRef = useRef<SynthCtrlTransport | null>(null);
   const fm1SessionRef = useRef<Fm1SysExSession | null>(null);
@@ -539,6 +551,14 @@ export function App() {
           </button>
         </div>
 
+        <button
+          class="btn"
+          title={theme === 'dark' ? 'Switch to Light Theme' : 'Switch to Dark Theme'}
+          onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+        >
+          {theme === 'dark' ? '☀ Light' : '☾ Dark'}
+        </button>
+
         <span class="pill" title="WebSocket link to ESP32-C6">
           <span class={`dot ${state.wsConnected ? 'on' : ''}`} />
           {state.wsConnected ? 'C6 LIVE' : 'OFFLINE SIM'}
@@ -604,6 +624,7 @@ export function App() {
                 allTracks={state.tracks}
                 playheadClock={clockRef.current}
                 playing={state.playing}
+                theme={theme}
                 scaleRoot={state.scaleRoot}
                 scaleName={state.scaleName}
                 onUpdateNotes={updateTrackNotes}

@@ -26,4 +26,15 @@ Each of the 8 tracks maintains its own:
 - **Per-Track Swing** (`50%` straight up to `75%` heavy shuffle)
 - **Mute & Solo** state + Program Change & Bank Select
 
+## Dark & Light Themes + 60/120 Hz Smooth Playhead
+
+Click the **`☀ Light` / `☾ Dark`** button in the top bar to switch between the studio Dark theme and a high-contrast Light theme (automatically saved in your browser's `localStorage` and applied to the Piano Roll canvas, 8×8 pads, and FM-1 Hub).
+
+![SynthCtrl Light Theme — Piano Roll and CC Lanes](/img/screenshots/ui-piano-roll-light.png)
+
+To keep the UI silky-smooth without disturbing hardware MIDI timing:
+- **Monotonic Frequency-Locked Playhead**: A 480-PPQN PLL gently disciplines playback speed (±4%) against ESP32-P4's 30 Hz `PLAYHEAD_TICK` stream so Wi-Fi packet jitter never causes backward jumps or stutters.
+- **60/120 Hz GPU-Composited Overlays**: The yellow playhead in the Piano Roll, Velocity Lane, all 4 CC Lanes, and the Drum Step + Euclidean bar animates via `requestAnimationFrame` + `translate3d()` with `overflow: hidden` and `contain: layout paint` — **zero canvas redraws and zero Preact re-renders during playback**.
+- **Zero-Lag Wi-Fi Pads**: ESP32-C6 runs with `WIFI_PS_NONE` (no 100–300 ms DTIM modem sleep) and `TCP_NODELAY = 1`, while 8×8 pad taps send MIDI first and flash via direct DOM class toggle.
+
 Explore the child pages in the sidebar for deep dives into every Piano Roll, 8×8 Pad, Timing, Mixer, and Song Mode feature.
