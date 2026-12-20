@@ -216,9 +216,11 @@ export class SynthCtrlTransport {
       const end = Math.min(bytes.length, off + chunkSz);
       this.send(SC_MSG.SD_WRITE_CHUNK, bytes.subarray(off, end));
       if (onProgress) onProgress(Math.min(99, Math.round((end / bytes.length) * 100)));
-      await new Promise((r) => setTimeout(r, 4));
+      await new Promise((r) => setTimeout(r, 8));
     }
     this.send(SC_MSG.SD_WRITE_END);
+    // Allow ESP32-P4 to drain SDIO and flush/fclose the file on MicroSD before SysEx flashing begins
+    await new Promise((r) => setTimeout(r, 450));
     if (onProgress) onProgress(100);
   }
 

@@ -283,16 +283,24 @@ export class Fm1SysExSession {
     });
   }
 
-  async probeIdentity(timeoutMs = 800): Promise<string | null> {
+  async probeIdentity(timeoutMs = 900, retries = 3): Promise<string | null> {
     if (!this.transport.connected) return null;
-    this.inbox = [];
-    this.transport.sendSysEx(buildFm1Frame(FM1_CMD_IDENTITY));
-    const reply = await this.recv(timeoutMs);
-    if (!reply) return null;
-    const parsed = parseFm1Frame(reply);
-    if (!parsed) return null;
-    const id = parseIdentityString(parsed.data);
-    return id && isFm1Identity(id) ? id : null;
+    for (let attempt = 0; attempt < retries; attempt++) {
+      this.inbox = [];
+      this.transport.sendSysEx(buildFm1Frame(FM1_CMD_IDENTITY));
+      const reply = await this.recv(timeoutMs);
+      if (reply) {
+        const parsed = parseFm1Frame(reply);
+        if (parsed) {
+          const id = parseIdentityString(parsed.data);
+          if (id && isFm1Identity(id)) return id;
+        }
+      }
+      if (attempt + 1 < retries) {
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    }
+    return null;
   }
 
   /** Probe m-bootloader MIDI mode info (command 0x12). Must be verified before issuing 0x23 reads. */
