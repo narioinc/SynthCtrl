@@ -6,6 +6,7 @@
 #include "board_pins.h"
 #include "driver/gpio.h"
 #include "driver/sdmmc_host.h"
+#include "esp_attr.h"
 #include "esp_log.h"
 #include "esp_serial_slave_link/essl_sdio.h"
 #include "freertos/FreeRTOS.h"
@@ -104,7 +105,7 @@ static bool init_sdio_bus(void) {
 
 static void sdio_host_task(void *arg) {
     (void)arg;
-    static uint8_t rx_buf[SC_SDIO_BUF_SIZE];
+    static DMA_ATTR __attribute__((aligned(64))) uint8_t rx_buf[SC_SDIO_BUF_SIZE];
     int consecutive_errs = 0;
 
     reset_c6_coprocessor();
@@ -130,14 +131,14 @@ static void sdio_host_task(void *arg) {
             err = essl_get_packet(s_essl, rx_buf, sizeof(rx_buf), &out_len, 0);
             xSemaphoreGive(s_essl_mux);
         }
-        if (err == ESP_OK && out_len >= (SC_PROTO_HEADER_SIZE + SC_PROTO_CRC_SIZE)) {
+        if ((err == ESP_OK || err == ESP_ERR_NOT_FINISHED) && out_len >= (SC_PROTO_HEADER_SIZE + SC_PROTO_CRC_SIZE)) {
             consecutive_errs = 0;
             sc_frame_header_t hdr;
             const uint8_t *payload = NULL;
             if (sc_proto_decode(rx_buf, out_len, &hdr, &payload) && s_rx_cb) {
                 s_rx_cb(&hdr, payload);
             }
-        } else if (err == ESP_ERR_NOT_FOUND) {
+        } else if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NOT_FINISHED) {
             /* Normal idle: C6 slave answered cleanly with 0 queued packets.
              * Yield CPU 0 so IDLE0 and USB Host MIDI run cleanly (500 Hz poll). */
             consecutive_errs = 0;
@@ -166,7 +167,7 @@ void sc_link_p4_init(sc_link_rx_cb_t on_rx) {
 
 bool sc_link_p4_send(sc_msg_type_t type, const void *payload, uint16_t payload_len) {
     if (!atomic_load_explicit(&s_ready, memory_order_acquire) || !s_essl || !s_essl_mux) return false;
-    static uint8_t tx_buf[SC_PROTO_MAX_FRAME];
+    static DMA_ATTR __attribute__((aligned(64))) uint8_t tx_buf[SC_PROTO_MAX_FRAME];
     if (xSemaphoreTake(s_essl_mux, pdMS_TO_TICKS(25)) != pdTRUE) return false;
     uint16_t seq = atomic_fetch_add_explicit(&s_seq_id, 1u, memory_order_relaxed);
     size_t len = sc_proto_encode(tx_buf, sizeof(tx_buf), type, seq, payload, payload_len);
