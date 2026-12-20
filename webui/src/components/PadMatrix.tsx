@@ -70,8 +70,8 @@ export function PadMatrix({
 
     if (stepBarRef.current) stepBarRef.current.style.opacity = '1';
 
-    const frame = (now: number) => {
-      const ticks = playheadClock.nowTick(now);
+    const frame = () => {
+      const ticks = playheadClock.nowTick();
       const posTicks = ((ticks % loopTicks) + loopTicks) % loopTicks;
       const fracStep = posTicks / 120;
       const activeIdx = Math.floor(fracStep);

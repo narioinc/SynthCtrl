@@ -175,8 +175,8 @@ export function PianoRoll({
     }
     const loopTicks = Math.max(1, track.lengthSteps) * 120;
     let rafId = 0;
-    const frame = (now: number) => {
-      const ticks = playheadClock.nowTick(now);
+    const frame = () => {
+      const ticks = playheadClock.nowTick();
       const posTicks = ((ticks % loopTicks) + loopTicks) % loopTicks;
       const frac = posTicks / loopTicks;
       if (el) {
@@ -185,10 +185,10 @@ export function PianoRoll({
       }
       const lanePct = (frac * 100).toFixed(2);
       if (velPlayheadRef.current) {
-        velPlayheadRef.current.style.left = `${lanePct}%`;
+        velPlayheadRef.current.style.transform = `translate3d(${lanePct}%, 0, 0)`;
       }
       for (const c of ccPlayheadRefs.current) {
-        if (c) c.style.left = `${lanePct}%`;
+        if (c) c.style.transform = `translate3d(${lanePct}%, 0, 0)`;
       }
       rafId = window.requestAnimationFrame(frame);
     };
@@ -468,8 +468,10 @@ export function PianoRoll({
               })}
               <div
                 ref={velPlayheadRef}
-                style="position:absolute;top:0;left:0;width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8);pointer-events:none;display:none"
-              />
+                style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;will-change:transform;display:none"
+              >
+                <div style="width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8)" />
+              </div>
             </div>
           </div>
         </div>
@@ -575,8 +577,10 @@ export function PianoRoll({
                     })}
                     <div
                       ref={(el) => { ccPlayheadRefs.current[laneIdx] = el; }}
-                      style="position:absolute;top:0;left:0;width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8);pointer-events:none;display:none"
-                    />
+                      style="position:absolute;top:0;left:0;width:100%;height:100%;pointer-events:none;will-change:transform;display:none"
+                    >
+                      <div style="width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8)" />
+                    </div>
                   </div>
                 </div>
               </div>
