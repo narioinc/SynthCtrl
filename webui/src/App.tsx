@@ -18,6 +18,7 @@ import {
   nextUid,
 } from './state/store';
 import { MidiPresetSlot } from './state/presets';
+import { PlayheadClock } from './state/clock';
 import { PianoRoll } from './components/PianoRoll';
 import { PadMatrix } from './components/PadMatrix';
 import { SynthPresets } from './components/SynthPresets';
@@ -36,6 +37,7 @@ export function App() {
   const prevUsbRef = useRef<boolean>(false);
   const syncedOnConnectRef = useRef<boolean>(false);
   const tapTimesRef = useRef<number[]>([]);
+  const clockRef = useRef<PlayheadClock>(new PlayheadClock());
 
   useEffect(() => {
     const t = new SynthCtrlTransport();
@@ -55,19 +57,33 @@ export function App() {
     t.onSysExPacket = (pkts) => fm1.feedUsbMidi(pkts);
     t.onSdList = (files) => setSdFiles(files);
     t.onStatus = (st) => {
+      clockRef.current.sync(st.tick, st.bpm, st.playing);
       if (st.usbConnected && !prevUsbRef.current) {
         fm1.probeIdentity(900).then((id) => { if (id) setFm1Identity(id); });
       } else if (!st.usbConnected && prevUsbRef.current) {
         setFm1Identity(null);
       }
       prevUsbRef.current = st.usbConnected;
+      const step = Math.floor(st.tick / 120);
       setState((s) => {
         const nextPat = st.patternIdx % 8;
+        const patChanged = nextPat !== s.activePattern && !!s.patterns[nextPat];
+        if (
+          !patChanged &&
+          s.bpm === st.bpm &&
+          s.playing === st.playing &&
+          s.recording === st.recording &&
+          s.usbConnected === st.usbConnected &&
+          s.sdPresent === st.sdPresent &&
+          s.currentStep === step
+        ) {
+          return s; // Avoid unnecessary Preact re-renders at 30 Hz
+        }
         let tracks = s.tracks;
         let patterns = s.patterns;
         let activePattern = s.activePattern;
         let queuedPattern = s.queuedPattern;
-        if (nextPat !== s.activePattern && s.patterns[nextPat]) {
+        if (patChanged) {
           patterns = s.patterns.map((p, i) => (i === s.activePattern ? s.tracks : p));
           tracks = patterns[nextPat];
           activePattern = nextPat;
@@ -80,7 +96,7 @@ export function App() {
           recording: st.recording,
           usbConnected: st.usbConnected,
           sdPresent: st.sdPresent,
-          currentStep: Math.floor(st.tick / 120),
+          currentStep: step,
           activePattern,
           queuedPattern,
           tracks,
@@ -140,12 +156,14 @@ export function App() {
     if (next && !syncedOnConnectRef.current) {
       syncAllTracksToP4();
     }
+    clockRef.current.setLocalTransport(next, state.bpm, next);
     transportRef.current?.send(next ? SC_MSG.TRANSPORT_PLAY : SC_MSG.TRANSPORT_STOP);
     setState((s) => ({ ...s, playing: next, currentStep: next ? 0 : s.currentStep }));
   };
 
   const setBpm = (bpm: number) => {
     const clamped = Math.max(20, Math.min(300, Math.round(bpm * 10) / 10));
+    clockRef.current.setLocalTransport(state.playing, clamped, false);
     const buf = new Uint8Array(2);
     new DataView(buf.buffer).setUint16(0, Math.round(clamped * 10), true);
     transportRef.current?.send(SC_MSG.SET_BPM, buf);
@@ -588,7 +606,7 @@ export function App() {
               <PianoRoll
                 track={activeTrack}
                 allTracks={state.tracks}
-                currentStep={state.currentStep}
+                playheadClock={clockRef.current}
                 playing={state.playing}
                 scaleRoot={state.scaleRoot}
                 scaleName={state.scaleName}

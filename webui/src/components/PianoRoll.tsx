@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { PlayheadClock } from '../state/clock';
 import { CcLaneState, NOTE_NAMES, NoteEvent, SCALES, TrackState, nextUid } from '../state/store';
 
 interface PianoRollProps {
   track: TrackState;
   allTracks: TrackState[];
-  currentStep: number;
+  playheadClock: PlayheadClock;
   playing: boolean;
   scaleRoot: number;
   scaleName: string;
@@ -34,7 +35,7 @@ const CHORD_INTERVALS: Record<string, number[]> = {
 export function PianoRoll({
   track,
   allTracks,
-  currentStep,
+  playheadClock,
   playing,
   scaleRoot,
   scaleName,
@@ -45,6 +46,7 @@ export function PianoRoll({
   presetCcs = [],
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const playheadRef = useRef<HTMLDivElement | null>(null);
   const [gateSteps, setGateSteps] = useState(1);
   const [chordMode, setChordMode] = useState<string>('Single');
   const [showGhosts, setShowGhosts] = useState(true);
@@ -148,18 +150,29 @@ export function PianoRoll({
         ctx.fillText(label, x + 4, y + 12);
       }
     }
+  }, [track, allTracks, scaleRoot, scaleName, showGhosts, selectedId, totalWidth, totalHeight]);
 
-    // 5. Playhead
-    if (playing) {
-      const px = KEY_W + (currentStep % track.lengthSteps) * STEP_W;
-      ctx.strokeStyle = '#f59e0b';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(px, 0);
-      ctx.lineTo(px, totalHeight);
-      ctx.stroke();
+  /* Dedicated 60/120 Hz GPU-composited playhead animation (zero canvas redraws, zero React re-renders) */
+  useEffect(() => {
+    const el = playheadRef.current;
+    if (!el) return;
+    if (!playing) {
+      el.style.display = 'none';
+      return;
     }
-  }, [track, allTracks, currentStep, playing, scaleRoot, scaleName, showGhosts, selectedId, totalWidth, totalHeight]);
+    el.style.display = 'block';
+    const loopTicks = Math.max(1, track.lengthSteps) * 120;
+    let rafId = 0;
+    const frame = (now: number) => {
+      const ticks = playheadClock.nowTick(now);
+      const posTicks = ((ticks % loopTicks) + loopTicks) % loopTicks;
+      const px = KEY_W + (posTicks / 120) * STEP_W;
+      el.style.transform = `translate3d(${px.toFixed(2)}px, 0, 0)`;
+      rafId = window.requestAnimationFrame(frame);
+    };
+    rafId = window.requestAnimationFrame(frame);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [playing, track.lengthSteps, playheadClock]);
 
   const handleCanvasClick = (ev: MouseEvent) => {
     const canvas = canvasRef.current;
@@ -374,11 +387,29 @@ export function PianoRoll({
       </div>
 
       <div class="piano-canvas-wrap" style="max-height:420px;overflow-y:auto">
-        <canvas
-          ref={canvasRef}
-          style={{ width: `${totalWidth}px`, height: `${totalHeight}px`, display: 'block', cursor: 'crosshair' }}
-          onClick={handleCanvasClick}
-        />
+        <div style={{ position: 'relative', width: `${totalWidth}px`, height: `${totalHeight}px` }}>
+          <canvas
+            ref={canvasRef}
+            style={{ width: `${totalWidth}px`, height: `${totalHeight}px`, display: 'block', cursor: 'crosshair' }}
+            onClick={handleCanvasClick}
+          />
+          <div
+            ref={playheadRef}
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '2px',
+              height: `${totalHeight}px`,
+              background: '#f59e0b',
+              boxShadow: '0 0 8px rgba(245, 158, 11, 0.75)',
+              pointerEvents: 'none',
+              willChange: 'transform',
+              transform: `translate3d(${KEY_W}px, 0, 0)`,
+              display: 'none',
+            }}
+          />
+        </div>
       </div>
 
       {showVelLane && (
