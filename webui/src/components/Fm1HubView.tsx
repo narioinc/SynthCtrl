@@ -220,11 +220,6 @@ export function Fm1HubView({
     return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
   };
 
-  const flashFromSd = async (filename: string) => {
-    if (!sdPresent || !transport || !wsConnected || busy) return;
-    await runFlash(filename, filename, new Uint8Array(0), undefined, true);
-  };
-
   const flashFromHub = async (fw: HubFirmware) => {
     if (!sdPresent) {
       setErrorMsg('MicroSD card required! Insert a FAT32 MicroSD card into the ESP32-P4 slot — firmware downloads to internal flash are disabled.');
@@ -349,9 +344,11 @@ export function Fm1HubView({
               disabled={!sdPresent}
               style="display:none"
               onChange={async (e) => {
-                const f = (e.target as HTMLInputElement).files?.[0];
+                const inp = e.target as HTMLInputElement;
+                const f = inp.files?.[0];
                 if (!f) return;
                 const bytes = new Uint8Array(await f.arrayBuffer());
+                inp.value = '';
                 await runFlash(f.name, f.name, bytes);
               }}
             />
@@ -374,32 +371,10 @@ export function Fm1HubView({
           </div>
         )}
 
-        {sdPresent && sdFiles.length > 0 && (
-          <div style="padding:8px 10px;margin-bottom:10px;border-radius:8px;background:#0b1120;border:1px solid var(--border);font-size:11px;display:flex;flex-wrap:wrap;gap:6px;align-items:center">
-            <span style="color:var(--muted);font-weight:700">Saved on SD (/sdcard/fm1/) — click .fwsc to flash offline:</span>
-            {sdFiles.map((fn) =>
-              fn.endsWith('.fwsc') ? (
-                <button
-                  key={fn}
-                  class="btn"
-                  style="font-size:10px;padding:3px 8px;border-color:var(--cyan);color:var(--cyan)"
-                  disabled={!wsConnected || busy}
-                  title={`Flash ${fn} directly from MicroSD (no internet needed)`}
-                  onClick={() => flashFromSd(fn)}
-                >
-                  ⚡ {fn}
-                </button>
-              ) : (
-                <span key={fn} class="pill" style="font-size:10px">{fn}</span>
-              )
-            )}
-          </div>
-        )}
-
         {flashPhase && (
-          <div style="padding:10px 12px;margin-bottom:10px;border-radius:8px;background:#0b1120;border:1px solid var(--cyan);font-size:12px">
+          <div style="padding:10px 12px;margin-bottom:10px;border-radius:8px;background:var(--panel-inset);border:1px solid var(--cyan);font-size:12px">
             <strong>{flashPhase}</strong> ({flashPct}%)
-            <div style="margin-top:6px;height:8px;border-radius:4px;background:#1e293b;overflow:hidden">
+            <div style="margin-top:6px;height:8px;border-radius:4px;background:var(--step-bg);overflow:hidden">
               <div style={{ width: `${flashPct}%`, height: '100%', background: 'var(--cyan)', transition: 'width 0.15s' }} />
             </div>
           </div>

@@ -291,12 +291,22 @@ static bool serve_stage(const uint8_t *image, size_t image_len, uint32_t finish_
     int pass = 1;
     size_t pass2_bytes = 0u;
     int last_pct = -1;
+    uint32_t req_cnt = 0u;
 
     for (;;) {
-        size_t n = recv_sysex_usb(rx_sys, sizeof(rx_sys), idle_ms);
+        size_t n = recv_sysex_usb(rx_sys, sizeof(rx_sys), (req_cnt == 0u) ? 2500u : idle_ms);
+        if (n == 0u && req_cnt == 0u) {
+            /* Some FM-1 firmwares ignore the first kick right after identity query — retry kick once */
+            ESP_LOGW(TAG, "No FM1_CMD_READ yet during '%s' — resending FM1_KICK", phase_label);
+            send_sysex_usb(FM1_KICK, sizeof(FM1_KICK));
+            n = recv_sysex_usb(rx_sys, sizeof(rx_sys), idle_ms);
+        }
         if (n == 0u) {
-            ESP_LOGE(TAG, "Timed out waiting for FM-1 during '%s'", phase_label);
-            send_status(3u, 0u, "Timed out waiting for FM-1");
+            ESP_LOGE(TAG, "Timed out waiting for FM-1 during '%s' (after %lu reqs, max_addr=0x%x)",
+                     phase_label, (unsigned long)req_cnt, (unsigned)max_addr);
+            char emsg[62];
+            snprintf(emsg, sizeof(emsg), "Timeout in %s (reqs=%lu)", phase_label, (unsigned long)req_cnt);
+            send_status(3u, 0u, emsg);
             return false;
         }
         uint8_t cmd = 0u;
@@ -308,6 +318,11 @@ static bool serve_stage(const uint8_t *image, size_t image_len, uint32_t finish_
                         ((uint32_t)rx_body[3] << 16) | ((uint32_t)rx_body[4] << 24);
         uint32_t nbytes = (uint32_t)rx_body[5] | ((uint32_t)rx_body[6] << 8) |
                           ((uint32_t)rx_body[7] << 16);
+        req_cnt++;
+        if (req_cnt <= 3u || addr == finish_addr) {
+            ESP_LOGI(TAG, "[%s] req #%lu addr=0x%08lx n=%lu",
+                     phase_label, (unsigned long)req_cnt, (unsigned long)addr, (unsigned long)nbytes);
+        }
 
         if (addr == finish_addr) {
             memcpy(rep_s, rx_body, 8u);
