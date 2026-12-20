@@ -1,11 +1,12 @@
-import { useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { PlayheadClock } from '../state/clock';
 import { MidiPresetSlot } from '../state/presets';
 import { NOTE_NAMES, NoteEvent, SCALES, TrackState, nextUid } from '../state/store';
 
 interface PadMatrixProps {
   track: TrackState;
   preset: MidiPresetSlot;
-  currentStep: number;
+  playheadClock: PlayheadClock;
   playing: boolean;
   scaleRoot: number;
   scaleName: string;
@@ -19,7 +20,7 @@ type PadMode = 'drums' | 'step' | 'isomorphic' | 'scenes';
 export function PadMatrix({
   track,
   preset,
-  currentStep,
+  playheadClock,
   playing,
   scaleRoot,
   scaleName,
@@ -29,20 +30,79 @@ export function PadMatrix({
 }: PadMatrixProps) {
   const [padMode, setPadMode] = useState<PadMode>('drums');
   const [selectedPad, setSelectedPad] = useState(0);
-  const [litPads, setLitPads] = useState<Record<number, boolean>>({});
   const [eucPulses, setEucPulses] = useState(5);
   const [eucRot, setEucRot] = useState(0);
+  const stepBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const stepBarRef = useRef<HTMLDivElement | null>(null);
+  const padBtnRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const padTimersRef = useRef<Record<number, number>>({});
 
   const scaleIntervals = SCALES[scaleName] ?? SCALES.Major;
 
+  /* Direct DOM class toggle for instant 0ms pad flash (zero 64-pad Preact re-renders) */
   const flashPad = (idx: number) => {
-    setLitPads((prev) => ({ ...prev, [idx]: true }));
-    window.setTimeout(() => setLitPads((prev) => ({ ...prev, [idx]: false })), 130);
+    const el = padBtnRefs.current[idx];
+    if (!el) return;
+    el.classList.add('lit');
+    if (padTimersRef.current[idx]) window.clearTimeout(padTimersRef.current[idx]);
+    padTimersRef.current[idx] = window.setTimeout(() => {
+      el.classList.remove('lit');
+      delete padTimersRef.current[idx];
+    }, 110);
   };
 
+  /* Dedicated 60/120 Hz rAF playhead for Drum Step + Euclidean row (zero Preact re-renders) */
+  useEffect(() => {
+    const clearAll = () => {
+      for (const btn of stepBtnRefs.current) {
+        if (btn) btn.classList.remove('playhead');
+      }
+      if (stepBarRef.current) stepBarRef.current.style.opacity = '0';
+    };
+    if (!playing || padMode !== 'step') {
+      clearAll();
+      return;
+    }
+    const visSteps = Math.min(16, Math.max(1, track.lengthSteps));
+    const loopTicks = Math.max(1, track.lengthSteps) * 120;
+    let lastActive = -1;
+    let rafId = 0;
+
+    if (stepBarRef.current) stepBarRef.current.style.opacity = '1';
+
+    const frame = (now: number) => {
+      const ticks = playheadClock.nowTick(now);
+      const posTicks = ((ticks % loopTicks) + loopTicks) % loopTicks;
+      const fracStep = posTicks / 120;
+      const activeIdx = Math.floor(fracStep);
+
+      if (activeIdx !== lastActive) {
+        if (lastActive >= 0 && lastActive < visSteps) {
+          stepBtnRefs.current[lastActive]?.classList.remove('playhead');
+        }
+        if (activeIdx >= 0 && activeIdx < visSteps) {
+          stepBtnRefs.current[activeIdx]?.classList.add('playhead');
+        }
+        lastActive = activeIdx;
+      }
+
+      const bar = stepBarRef.current;
+      if (bar) {
+        const pct = ((fracStep % visSteps) / visSteps) * 100;
+        bar.style.transform = `translate3d(${pct.toFixed(2)}%, 0, 0)`;
+      }
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      clearAll();
+    };
+  }, [playing, padMode, track.lengthSteps, playheadClock]);
+
   const triggerPad = (idx: number, ev?: PointerEvent) => {
-    flashPad(idx);
-    setSelectedPad(idx);
+    if (ev) ev.preventDefault();
 
     // Touch Y-position velocity sensitivity (top = 127, bottom = 45)
     let vel = 110;
@@ -52,6 +112,7 @@ export function PadMatrix({
       vel = Math.round(45 + relY * 82);
     }
 
+    // Fire MIDI note FIRST before any DOM/state work for lowest latency
     if (padMode === 'isomorphic') {
       const row = 7 - Math.floor(idx / 8);
       const col = idx % 8;
@@ -61,14 +122,19 @@ export function PadMatrix({
       const pitch = Math.min(127, 36 + scaleRoot + oct * 12 + semi);
       onLiveNote(pitch, vel, true);
       window.setTimeout(() => onLiveNote(pitch, 0, false), 220);
-      return;
+    } else {
+      const pad = preset.pads[idx];
+      if (pad) {
+        const ch = pad.channel >= 0 ? pad.channel : undefined;
+        onLiveNote(pad.note, vel, true, ch);
+        window.setTimeout(() => onLiveNote(pad.note, 0, false, ch), 140);
+      }
     }
 
-    const pad = preset.pads[idx];
-    if (!pad) return;
-    const ch = pad.channel >= 0 ? pad.channel : undefined;
-    onLiveNote(pad.note, vel, true, ch);
-    window.setTimeout(() => onLiveNote(pad.note, 0, false, ch), 140);
+    flashPad(idx);
+    if (idx !== selectedPad) {
+      setSelectedPad(idx);
+    }
   };
 
   const activePadDef = preset.pads[selectedPad] ?? preset.pads[0];
@@ -124,20 +190,25 @@ export function PadMatrix({
               Generate Euclidean E({eucPulses},{track.lengthSteps})
             </button>
           </div>
-          <div class="step-row">
-            {Array.from({ length: Math.min(16, track.lengthSteps) }, (_, s) => {
-              const hasHit = track.notes.some((n) => n.pitch === activePadDef.note && Math.floor(n.startStep) === s);
-              const isHead = playing && (currentStep % track.lengthSteps) === s;
-              return (
-                <button
-                  key={s}
-                  class={`step-btn ${hasHit ? 'on' : ''} ${isHead ? 'playhead' : ''}`}
-                  onClick={() => toggleDrumStep(s)}
-                >
-                  {s + 1}
-                </button>
-              );
-            })}
+          <div style="position:relative">
+            <div class="step-row">
+              {Array.from({ length: Math.min(16, track.lengthSteps) }, (_, s) => {
+                const hasHit = track.notes.some((n) => n.pitch === activePadDef.note && Math.floor(n.startStep) === s);
+                return (
+                  <button
+                    key={s}
+                    ref={(el) => { stepBtnRefs.current[s] = el; }}
+                    class={`step-btn ${hasHit ? 'on' : ''}`}
+                    onClick={() => toggleDrumStep(s)}
+                  >
+                    {s + 1}
+                  </button>
+                );
+              })}
+            </div>
+            <div class="step-playhead-track">
+              <div ref={stepBarRef} class="step-playhead-needle" />
+            </div>
           </div>
         </div>
       )}
@@ -145,7 +216,6 @@ export function PadMatrix({
       <div class="pad-grid-8x8">
         {Array.from({ length: 64 }, (_, idx) => {
           const pad = preset.pads[idx];
-          const isLit = !!litPads[idx];
           const isSelected = idx === selectedPad;
 
           if (padMode === 'isomorphic') {
@@ -159,7 +229,8 @@ export function PadMatrix({
             return (
               <button
                 key={idx}
-                class={`pad-cell ${isLit ? 'lit' : ''}`}
+                ref={(el) => { padBtnRefs.current[idx] = el; }}
+                class="pad-cell"
                 style={{
                   background: isRoot ? '#164e63' : '#152036',
                   borderColor: isRoot ? '#22d3ee' : 'rgba(148,163,184,0.2)',
@@ -178,7 +249,8 @@ export function PadMatrix({
             return (
               <button
                 key={idx}
-                class={`pad-cell ${isLit ? 'lit' : ''}`}
+                ref={(el) => { padBtnRefs.current[idx] = el; }}
+                class="pad-cell"
                 style={{ borderColor: col === track.id ? '#22d3ee' : 'rgba(148,163,184,0.18)' }}
                 onPointerDown={() => flashPad(idx)}
               >
@@ -191,7 +263,8 @@ export function PadMatrix({
           return (
             <button
               key={idx}
-              class={`pad-cell ${isLit ? 'lit' : ''}`}
+              ref={(el) => { padBtnRefs.current[idx] = el; }}
+              class="pad-cell"
               style={{
                 borderColor: isSelected ? '#f8fafc' : `${pad.color}66`,
                 background: isSelected ? `${pad.color}33` : '#131d33',

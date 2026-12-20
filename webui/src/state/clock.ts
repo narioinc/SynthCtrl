@@ -42,9 +42,12 @@ export class PlayheadClock {
     if (Math.abs(err) > 120) {
       // Loop wrap, seek, or reconnect jump -> snap immediately
       this.tick = hwTick;
+    } else if (err < 0 && err > -18) {
+      // Late Wi-Fi packet slightly behind our monotonic prediction: hold steady so marker never jitters backward
+      this.tick = predicted;
     } else {
-      // Gentle phase-lock: smooth out Wi-Fi packet arrival jitter
-      this.tick = predicted + err * 0.25;
+      // Gentle phase-lock: smoothly absorb Wi-Fi packet arrival jitter while staying locked to P4
+      this.tick = predicted + err * 0.15;
     }
     this.syncTimeMs = nowMs;
   }

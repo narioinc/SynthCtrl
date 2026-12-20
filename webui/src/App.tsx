@@ -64,7 +64,6 @@ export function App() {
         setFm1Identity(null);
       }
       prevUsbRef.current = st.usbConnected;
-      const step = Math.floor(st.tick / 120);
       setState((s) => {
         const nextPat = st.patternIdx % 8;
         const patChanged = nextPat !== s.activePattern && !!s.patterns[nextPat];
@@ -74,10 +73,9 @@ export function App() {
           s.playing === st.playing &&
           s.recording === st.recording &&
           s.usbConnected === st.usbConnected &&
-          s.sdPresent === st.sdPresent &&
-          s.currentStep === step
+          s.sdPresent === st.sdPresent
         ) {
-          return s; // Avoid unnecessary Preact re-renders at 30 Hz
+          return s; // Zero Preact re-renders during steady playback; rAF + PlayheadClock drives all animations
         }
         let tracks = s.tracks;
         let patterns = s.patterns;
@@ -96,7 +94,6 @@ export function App() {
           recording: st.recording,
           usbConnected: st.usbConnected,
           sdPresent: st.sdPresent,
-          currentStep: step,
           activePattern,
           queuedPattern,
           tracks,
@@ -110,28 +107,27 @@ export function App() {
   /* Offline local clock preview when browser is not connected to ESP32-C6 hardware */
   useEffect(() => {
     if (state.wsConnected || !state.playing) return;
+    clockRef.current.setLocalTransport(true, state.bpm, false);
     const stepMs = (60000 / state.bpm) / 4;
+    let simStep = Math.floor(clockRef.current.nowTick() / 120);
     const timer = window.setInterval(() => {
-      setState((s) => {
-        const nextStep = (s.currentStep + 1) % 64;
-        if (s.audioPreview) {
-          const anySolo = s.tracks.some((tr) => tr.solo);
-          for (const tr of s.tracks) {
-            const audible = anySolo ? tr.solo : !tr.muted;
-            if (!audible) continue;
-            const localStep = nextStep % tr.lengthSteps;
-            for (const n of tr.notes) {
-              if (Math.floor(n.startStep) === localStep) {
-                previewNoteAudio(n.pitch, n.velocity, tr.viewMode === 'pads');
-              }
+      simStep = (simStep + 1) % 64;
+      if (state.audioPreview) {
+        const anySolo = state.tracks.some((tr) => tr.solo);
+        for (const tr of state.tracks) {
+          const audible = anySolo ? tr.solo : !tr.muted;
+          if (!audible) continue;
+          const localStep = simStep % tr.lengthSteps;
+          for (const n of tr.notes) {
+            if (Math.floor(n.startStep) === localStep) {
+              previewNoteAudio(n.pitch, n.velocity, tr.viewMode === 'pads');
             }
           }
         }
-        return { ...s, currentStep: nextStep };
-      });
+      }
     }, stepMs);
     return () => window.clearInterval(timer);
-  }, [state.wsConnected, state.playing, state.bpm]);
+  }, [state.wsConnected, state.playing, state.bpm, state.audioPreview, state.tracks]);
 
   const activeTrack = state.tracks[state.activeTrack];
   const activePreset = state.presets[state.activePresetSlot];
@@ -620,7 +616,7 @@ export function App() {
               <PadMatrix
                 track={activeTrack}
                 preset={activePreset}
-                currentStep={state.currentStep}
+                playheadClock={clockRef.current}
                 playing={state.playing}
                 scaleRoot={state.scaleRoot}
                 scaleName={state.scaleName}

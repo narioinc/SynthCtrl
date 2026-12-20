@@ -47,6 +47,8 @@ export function PianoRoll({
 }: PianoRollProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const playheadRef = useRef<HTMLDivElement | null>(null);
+  const velPlayheadRef = useRef<HTMLDivElement | null>(null);
+  const ccPlayheadRefs = useRef<(HTMLDivElement | null)[]>([]);
   const [gateSteps, setGateSteps] = useState(1);
   const [chordMode, setChordMode] = useState<string>('Single');
   const [showGhosts, setShowGhosts] = useState(true);
@@ -155,24 +157,47 @@ export function PianoRoll({
   /* Dedicated 60/120 Hz GPU-composited playhead animation (zero canvas redraws, zero React re-renders) */
   useEffect(() => {
     const el = playheadRef.current;
-    if (!el) return;
+    const hideAll = () => {
+      if (el) el.style.display = 'none';
+      if (velPlayheadRef.current) velPlayheadRef.current.style.display = 'none';
+      for (const c of ccPlayheadRefs.current) {
+        if (c) c.style.display = 'none';
+      }
+    };
     if (!playing) {
-      el.style.display = 'none';
+      hideAll();
       return;
     }
-    el.style.display = 'block';
+    if (el) el.style.display = 'block';
+    if (velPlayheadRef.current) velPlayheadRef.current.style.display = 'block';
+    for (const c of ccPlayheadRefs.current) {
+      if (c) c.style.display = 'block';
+    }
     const loopTicks = Math.max(1, track.lengthSteps) * 120;
     let rafId = 0;
     const frame = (now: number) => {
       const ticks = playheadClock.nowTick(now);
       const posTicks = ((ticks % loopTicks) + loopTicks) % loopTicks;
-      const px = KEY_W + (posTicks / 120) * STEP_W;
-      el.style.transform = `translate3d(${px.toFixed(2)}px, 0, 0)`;
+      const frac = posTicks / loopTicks;
+      if (el) {
+        const px = KEY_W + (posTicks / 120) * STEP_W;
+        el.style.transform = `translate3d(${px.toFixed(2)}px, 0, 0)`;
+      }
+      const lanePct = (frac * 100).toFixed(2);
+      if (velPlayheadRef.current) {
+        velPlayheadRef.current.style.left = `${lanePct}%`;
+      }
+      for (const c of ccPlayheadRefs.current) {
+        if (c) c.style.left = `${lanePct}%`;
+      }
       rafId = window.requestAnimationFrame(frame);
     };
     rafId = window.requestAnimationFrame(frame);
-    return () => window.cancelAnimationFrame(rafId);
-  }, [playing, track.lengthSteps, playheadClock]);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      hideAll();
+    };
+  }, [playing, track.lengthSteps, playheadClock, showVelLane, showCcLane, track.ccLanes.length]);
 
   const handleCanvasClick = (ev: MouseEvent) => {
     const canvas = canvasRef.current;
@@ -422,7 +447,7 @@ export function PianoRoll({
             <span class="pill" style="color:var(--amber)">VELOCITY LANE ({track.lengthSteps} STEPS · DRAG TO EDIT)</span>
           </div>
           <div style="overflow-x:auto">
-            <div style={{ display: 'flex', gap: '3px', height: '56px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+            <div style={{ position: 'relative', display: 'flex', gap: '3px', height: '56px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
               {Array.from({ length: track.lengthSteps }, (_, s) => {
                 const notesHere = track.notes.filter((n) => Math.floor(n.startStep) === s);
                 const maxV = notesHere.length > 0 ? Math.max(...notesHere.map((n) => n.velocity)) : null;
@@ -441,6 +466,10 @@ export function PianoRoll({
                   </div>
                 );
               })}
+              <div
+                ref={velPlayheadRef}
+                style="position:absolute;top:0;left:0;width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8);pointer-events:none;display:none"
+              />
             </div>
           </div>
         </div>
@@ -521,7 +550,7 @@ export function PianoRoll({
                   )}
                 </div>
                 <div style="overflow-x:auto">
-                  <div style={{ display: 'flex', gap: '3px', height: '58px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+                  <div style={{ position: 'relative', display: 'flex', gap: '3px', height: '58px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
                     {Array.from({ length: track.lengthSteps }, (_, s) => {
                       const v = lane.steps[s] ?? null;
                       const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
@@ -544,6 +573,10 @@ export function PianoRoll({
                         </div>
                       );
                     })}
+                    <div
+                      ref={(el) => { ccPlayheadRefs.current[laneIdx] = el; }}
+                      style="position:absolute;top:0;left:0;width:2px;height:100%;background:#f59e0b;box-shadow:0 0 6px rgba(245,158,11,0.8);pointer-events:none;display:none"
+                    />
                   </div>
                 </div>
               </div>

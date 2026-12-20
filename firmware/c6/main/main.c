@@ -17,6 +17,7 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+#include "lwip/sockets.h"
 #include "nvs_flash.h"
 
 static const char *TAG = "synthctrl_c6";
@@ -71,7 +72,11 @@ static esp_err_t ws_handler(httpd_req_t *req) {
         s_last_ws_fd = fd;
     }
     if (req->method == HTTP_GET) {
-        ESP_LOGI(TAG, "WebSocket client connected (fd=%d)", s_last_ws_fd);
+        if (fd >= 0) {
+            int nodelay = 1;
+            setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
+        }
+        ESP_LOGI(TAG, "WebSocket client connected (fd=%d, TCP_NODELAY=1)", s_last_ws_fd);
         return ESP_OK;
     }
 

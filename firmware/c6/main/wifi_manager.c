@@ -164,7 +164,9 @@ static void wifi_event_handler(void *arg, esp_event_base_t base, int32_t id, voi
         s_sta_retries = 0;
         s_is_ap_mode = false;
         stop_captive_dns();
-        ESP_LOGI(TAG, "Connected to Wi-Fi '%s' — IP: http://%s", s_active_ssid, s_active_ip);
+        /* Disable Wi-Fi modem power-save (DTIM sleep) for sub-5ms WebSocket MIDI latency */
+        esp_wifi_set_ps(WIFI_PS_NONE);
+        ESP_LOGI(TAG, "Connected to Wi-Fi '%s' — IP: http://%s (WIFI_PS_NONE)", s_active_ssid, s_active_ip);
         sc_wifi_notify_p4();
     }
 }
