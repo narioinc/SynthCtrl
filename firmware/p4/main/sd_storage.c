@@ -12,6 +12,7 @@
 #include "esp_log.h"
 #include "esp_vfs_fat.h"
 #include "link_sdio_host.h"
+#include "sd_pwr_ctrl_by_on_chip_ldo.h"
 #include "sdmmc_cmd.h"
 
 static const char *TAG = "sc_sd";
@@ -20,6 +21,7 @@ static const char *FM1_DIR  = "/sdcard/fm1";
 
 static _Atomic bool   s_mounted = false;
 static sdmmc_card_t  *s_card = NULL;
+static sd_pwr_ctrl_handle_t s_pwr_ctrl = NULL;
 static FILE          *s_active_file = NULL;
 static FILE          *s_read_file = NULL;
 
@@ -43,7 +45,14 @@ void sc_sd_init(void) {
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.slot         = SDMMC_HOST_SLOT_0;
-    host.max_freq_khz = SDMMC_FREQ_DEFAULT;
+    host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
+    host.flags       |= SDMMC_HOST_FLAG_ALLOC_ALIGNED_BUF;
+
+    /* Waveshare ESP32-P4-WIFI6-DEV-KIT powers SDMMC Slot 0 IO via internal LDO_VO4 */
+    sd_pwr_ctrl_ldo_config_t ldo_cfg = { .ldo_chan_id = 4 };
+    if (sd_pwr_ctrl_new_on_chip_ldo(&ldo_cfg, &s_pwr_ctrl) == ESP_OK) {
+        host.pwr_ctrl_handle = s_pwr_ctrl;
+    }
 
     sdmmc_slot_config_t slot_cfg = SDMMC_SLOT_CONFIG_DEFAULT();
     slot_cfg.width = 4;
