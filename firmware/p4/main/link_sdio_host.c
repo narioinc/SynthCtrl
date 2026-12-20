@@ -137,13 +137,15 @@ static void sdio_host_task(void *arg) {
             if (sc_proto_decode(rx_buf, out_len, &hdr, &payload) && s_rx_cb) {
                 s_rx_cb(&hdr, payload);
             }
-        } else if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_NOT_FOUND) {
-            /* Normal idle: yield CPU 0 so IDLE0 and USB Host MIDI run cleanly (500 Hz poll) */
+        } else if (err == ESP_ERR_NOT_FOUND) {
+            /* Normal idle: C6 slave answered cleanly with 0 queued packets.
+             * Yield CPU 0 so IDLE0 and USB Host MIDI run cleanly (500 Hz poll). */
             consecutive_errs = 0;
             vTaskDelay(pdMS_TO_TICKS(2));
         } else {
+            /* ESP_ERR_TIMEOUT / CRC / I/O error: C6 likely rebooted (e.g. after Wi-Fi OTA) */
             consecutive_errs++;
-            if (consecutive_errs > 25) {
+            if (consecutive_errs > 15) {
                 ESP_LOGW(TAG, "SDIO link lost (err=%s) — reconnecting...", esp_err_to_name(err));
                 atomic_store_explicit(&s_ready, false, memory_order_release);
                 vTaskDelay(pdMS_TO_TICKS(500));
