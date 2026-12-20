@@ -43,6 +43,8 @@ static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
         s_last_ws_fd = -1;
         return;
     }
+
+    bool is_playhead = (len >= 4 && frame[0] == 'S' && frame[1] == 'C' && frame[3] == SC_MSG_PLAYHEAD_TICK);
     uint8_t *copy = s_ws_tx_ring[(s_ws_tx_ring_idx++) % SC_WS_TX_RING_SLOTS];
     memcpy(copy, frame, len);
     httpd_ws_frame_t ws_pkt = {
@@ -50,16 +52,26 @@ static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
         .payload = copy,
         .len     = len,
     };
-    if (httpd_ws_send_frame_async(s_httpd, fd, &ws_pkt) == ESP_OK) {
-        s_ws_tx_ok++;
-    } else {
-        s_ws_tx_err++;
-        /* Do NOT blindly clear s_last_ws_fd on transient queue-full errors;
-         * only clear if the WebSocket socket is actually closed. */
+
+    /* Critical frames (SYSEX_RX, SD_LIST_RESP, SD_READ_DATA) MUST NOT be dropped
+     * if httpd's async work queue is momentarily busy draining WebSocket RX chunks. */
+    int max_tries = is_playhead ? 1 : 25;
+    esp_err_t err = ESP_FAIL;
+    for (int attempt = 0; attempt < max_tries; ++attempt) {
+        err = httpd_ws_send_frame_async(s_httpd, fd, &ws_pkt);
+        if (err == ESP_OK) {
+            s_ws_tx_ok++;
+            return;
+        }
         if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
             s_last_ws_fd = -1;
+            break;
+        }
+        if (attempt + 1 < max_tries) {
+            vTaskDelay(pdMS_TO_TICKS(5));
         }
     }
+    s_ws_tx_err++;
 }
 
 static esp_err_t root_get_handler(httpd_req_t *req) {
