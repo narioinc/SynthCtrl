@@ -412,7 +412,7 @@ export function PianoRoll({
       </div>
 
       <div class="piano-canvas-wrap" style="max-height:420px;overflow-y:auto">
-        <div style={{ position: 'relative', width: `${totalWidth}px`, height: `${totalHeight}px` }}>
+        <div style={{ position: 'relative', overflow: 'hidden', width: `${totalWidth}px`, height: `${totalHeight}px`, contain: 'layout paint' }}>
           <canvas
             ref={canvasRef}
             style={{ width: `${totalWidth}px`, height: `${totalHeight}px`, display: 'block', cursor: 'crosshair' }}
@@ -447,7 +447,7 @@ export function PianoRoll({
             <span class="pill" style="color:var(--amber)">VELOCITY LANE ({track.lengthSteps} STEPS · DRAG TO EDIT)</span>
           </div>
           <div style="overflow-x:auto">
-            <div style={{ position: 'relative', display: 'flex', gap: '3px', height: '56px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+            <div style={{ position: 'relative', overflow: 'hidden', contain: 'layout paint', display: 'flex', gap: '3px', height: '56px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
               {Array.from({ length: track.lengthSteps }, (_, s) => {
                 const notesHere = track.notes.filter((n) => Math.floor(n.startStep) === s);
                 const maxV = notesHere.length > 0 ? Math.max(...notesHere.map((n) => n.velocity)) : null;
@@ -552,7 +552,7 @@ export function PianoRoll({
                   )}
                 </div>
                 <div style="overflow-x:auto">
-                  <div style={{ position: 'relative', display: 'flex', gap: '3px', height: '58px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
+                  <div style={{ position: 'relative', overflow: 'hidden', contain: 'layout paint', display: 'flex', gap: '3px', height: '58px', alignItems: 'end', minWidth: `${track.lengthSteps * 20}px` }}>
                     {Array.from({ length: track.lengthSteps }, (_, s) => {
                       const v = lane.steps[s] ?? null;
                       const pct = v !== null ? Math.max(4, Math.round((v / 127) * 100)) : 0;
