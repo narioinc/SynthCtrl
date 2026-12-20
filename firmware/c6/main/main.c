@@ -29,19 +29,36 @@ static uint32_t s_ws_tx_ok = 0;
 static uint32_t s_ws_tx_err = 0;
 static uint32_t s_ws_rx_cnt = 0;
 
+/* Ring of stable payload buffers so sdio_slave_recv_load_buf() never overwrites
+ * a SYSEX_RX or PLAYHEAD_TICK frame while httpd_ws_send_frame_async() is queued. */
+#define SC_WS_TX_RING_SLOTS 16
+static uint8_t s_ws_tx_ring[SC_WS_TX_RING_SLOTS][SC_PROTO_MAX_FRAME];
+static uint32_t s_ws_tx_ring_idx = 0;
+
 static void on_p4_sdio_frame(const uint8_t *frame, size_t len) {
     s_p4_rx_cnt++;
-    if (!s_httpd || s_last_ws_fd < 0) return;
+    int fd = s_last_ws_fd;
+    if (!s_httpd || fd < 0 || !frame || len == 0 || len > SC_PROTO_MAX_FRAME) return;
+    if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+        s_last_ws_fd = -1;
+        return;
+    }
+    uint8_t *copy = s_ws_tx_ring[(s_ws_tx_ring_idx++) % SC_WS_TX_RING_SLOTS];
+    memcpy(copy, frame, len);
     httpd_ws_frame_t ws_pkt = {
         .type    = HTTPD_WS_TYPE_BINARY,
-        .payload = (uint8_t *)frame,
+        .payload = copy,
         .len     = len,
     };
-    if (httpd_ws_send_frame_async(s_httpd, s_last_ws_fd, &ws_pkt) == ESP_OK) {
+    if (httpd_ws_send_frame_async(s_httpd, fd, &ws_pkt) == ESP_OK) {
         s_ws_tx_ok++;
     } else {
         s_ws_tx_err++;
-        s_last_ws_fd = -1;
+        /* Do NOT blindly clear s_last_ws_fd on transient queue-full errors;
+         * only clear if the WebSocket socket is actually closed. */
+        if (httpd_ws_get_fd_info(s_httpd, fd) != HTTPD_WS_CLIENT_WEBSOCKET) {
+            s_last_ws_fd = -1;
+        }
     }
 }
 
