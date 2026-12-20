@@ -7,6 +7,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "hal/usb_dwc_ll.h"
+#include "soc/soc_caps.h"
 #include "usb/usb_helpers.h"
 #include "usb/usb_host.h"
 
@@ -38,7 +40,9 @@ static sc_midi_ring_t   *s_tx_ring = NULL;
 static sc_midi_ring_t   *s_rx_ring = NULL;
 
 static void tx_transfer_cb(usb_transfer_t *xfer) {
-    (void)xfer;
+    if (xfer && xfer->status != USB_TRANSFER_STATUS_COMPLETED) {
+        ESP_LOGW(TAG, "USB MIDI TX status=%d actual=%d", (int)xfer->status, xfer->actual_num_bytes);
+    }
     if (s_ctx.tx_done_sem) {
         xSemaphoreGive(s_ctx.tx_done_sem);
     }
@@ -94,9 +98,10 @@ static bool parse_midi_endpoints(const usb_config_desc_t *cfg_desc) {
             } else {
                 in_midi_iface = false;
             }
-        } else if (in_midi_iface && desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_ENDPOINT) {
+        } else if (desc->bDescriptorType == USB_B_DESCRIPTOR_TYPE_ENDPOINT) {
             const usb_ep_desc_t *ep = (const usb_ep_desc_t *)desc;
-            if ((ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_BULK) {
+            if (in_midi_iface &&
+                (ep->bmAttributes & USB_BM_ATTRIBUTES_XFERTYPE_MASK) == USB_BM_ATTRIBUTES_XFER_BULK) {
                 if (USB_EP_DESC_GET_EP_DIR(ep)) {
                     s_ctx.ep_in     = ep->bEndpointAddress;
                     s_ctx.ep_in_mps = ep->wMaxPacketSize;
@@ -110,27 +115,36 @@ static bool parse_midi_endpoints(const usb_config_desc_t *cfg_desc) {
     return (s_ctx.ep_out != 0);
 }
 
-static void attach_midi_device(void) {
-    if (s_ctx.dev_hdl != NULL) return;
+static bool try_attach_addr(uint8_t addr) {
+    if (s_ctx.dev_hdl != NULL || addr == 0) return false;
 
-    if (usb_host_device_open(s_ctx.client_hdl, s_ctx.dev_addr, &s_ctx.dev_hdl) != ESP_OK) {
-        ESP_LOGW(TAG, "Failed to open USB device addr=%u", s_ctx.dev_addr);
-        return;
+    usb_device_handle_t hdl = NULL;
+    if (usb_host_device_open(s_ctx.client_hdl, addr, &hdl) != ESP_OK) {
+        ESP_LOGW(TAG, "Failed to open USB device addr=%u", addr);
+        return false;
+    }
+
+    const usb_device_desc_t *dev_desc = NULL;
+    if (usb_host_get_device_descriptor(hdl, &dev_desc) == ESP_OK && dev_desc) {
+        ESP_LOGI(TAG, "USB dev addr=%u VID=0x%04x PID=0x%04x class=0x%02x sub=0x%02x proto=0x%02x",
+                 addr, dev_desc->idVendor, dev_desc->idProduct,
+                 dev_desc->bDeviceClass, dev_desc->bDeviceSubClass, dev_desc->bDeviceProtocol);
     }
 
     const usb_config_desc_t *cfg_desc = NULL;
-    if (usb_host_get_active_config_descriptor(s_ctx.dev_hdl, &cfg_desc) != ESP_OK || !parse_midi_endpoints(cfg_desc)) {
-        ESP_LOGW(TAG, "USB device addr=%u is not a class-compliant USB MIDI device", s_ctx.dev_addr);
-        usb_host_device_close(s_ctx.client_hdl, s_ctx.dev_hdl);
-        s_ctx.dev_hdl = NULL;
-        return;
+    if (usb_host_get_active_config_descriptor(hdl, &cfg_desc) != ESP_OK || !parse_midi_endpoints(cfg_desc)) {
+        usb_host_device_close(s_ctx.client_hdl, hdl);
+        return false;
     }
+
+    s_ctx.dev_hdl  = hdl;
+    s_ctx.dev_addr = addr;
 
     if (usb_host_interface_claim(s_ctx.client_hdl, s_ctx.dev_hdl, s_ctx.iface_num, 0) != ESP_OK) {
         ESP_LOGE(TAG, "Failed to claim MIDIStreaming interface %u", s_ctx.iface_num);
         usb_host_device_close(s_ctx.client_hdl, s_ctx.dev_hdl);
         s_ctx.dev_hdl = NULL;
-        return;
+        return false;
     }
 
     size_t out_sz = (s_ctx.ep_out_mps > 0 && s_ctx.ep_out_mps <= SC_USB_MIDI_MAX_PKT_BYTES)
@@ -153,11 +167,25 @@ static void attach_midi_device(void) {
     }
 
     atomic_store_explicit(&s_ctx.connected, true, memory_order_release);
-    ESP_LOGI(TAG, "USB MIDI synth connected (iface=%u, EP_OUT=0x%02x, EP_IN=0x%02x)",
-             s_ctx.iface_num, s_ctx.ep_out, s_ctx.ep_in);
+    ESP_LOGI(TAG, "USB MIDI synth connected (addr=%u iface=%u EP_OUT=0x%02x mps=%u EP_IN=0x%02x)",
+             addr, s_ctx.iface_num, s_ctx.ep_out, s_ctx.ep_out_mps, s_ctx.ep_in);
 
     if (s_ctx.rx_xfer) {
         usb_host_transfer_submit(s_ctx.rx_xfer);
+    }
+    return true;
+}
+
+static void scan_all_usb_devices(void) {
+    if (s_ctx.dev_hdl != NULL) return;
+    uint8_t addrs[8] = { 0 };
+    int num = 0;
+    if (usb_host_device_addr_list_fill(8, addrs, &num) == ESP_OK) {
+        for (int i = 0; i < num; ++i) {
+            if (try_attach_addr(addrs[i])) {
+                break;
+            }
+        }
     }
 }
 
@@ -181,15 +209,25 @@ static void detach_midi_device(void) {
 
 static void usb_host_lib_task(void *arg) {
     (void)arg;
+    unsigned pmap = (1U << SOC_USB_OTG_PERIPH_NUM) - 1U;
     usb_host_config_t host_cfg = {
         .skip_phy_setup = false,
         .intr_flags     = ESP_INTR_FLAG_LEVEL1,
+        .peripheral_map = pmap,
     };
-    if (usb_host_install(&host_cfg) != ESP_OK) {
-        ESP_LOGE(TAG, "usb_host_install failed");
+    esp_err_t err = usb_host_install(&host_cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "usb_host_install failed: %s", esp_err_to_name(err));
         vTaskDelete(NULL);
         return;
     }
+
+    /* Force ESP32-P4 HS OTG (port 0) to Full-Speed/Low-Speed only so the onboard
+     * CH334F USB 2.0 hub negotiates at FS (12 Mbps) instead of HS (480 Mbps).
+     * ESP-IDF's hub driver does not yet implement HS Transaction Translators (TT),
+     * so without fslssupp=1 any FS USB-MIDI synth (like the M-VAVE FM-1) behind
+     * the CH334F hub is rejected with "transaction translator (TT) is not supported". */
+    usb_dwc_ll_hcfg_set_fsls_supp_only(USB_DWC_LL_GET_HW(0));
 
     usb_host_client_config_t cli_cfg = {
         .is_synchronous    = false,
@@ -200,7 +238,8 @@ static void usb_host_lib_task(void *arg) {
         },
     };
     ESP_ERROR_CHECK(usb_host_client_register(&cli_cfg, &s_ctx.client_hdl));
-    ESP_LOGI(TAG, "USB Host MIDI driver ready on Core %d", xPortGetCoreID());
+    ESP_LOGI(TAG, "USB Host MIDI driver ready on Core %d (ports=0x%x, HS->FS hub mode)",
+             xPortGetCoreID(), pmap);
 
     for (;;) {
         uint32_t event_flags = 0;
@@ -208,7 +247,7 @@ static void usb_host_lib_task(void *arg) {
         usb_host_client_handle_events(s_ctx.client_hdl, pdMS_TO_TICKS(1));
 
         if (atomic_exchange_explicit(&s_ctx.new_dev_pending, false, memory_order_acq_rel)) {
-            attach_midi_device();
+            scan_all_usb_devices();
         }
         if (atomic_exchange_explicit(&s_ctx.gone_dev_pending, false, memory_order_acq_rel)) {
             detach_midi_device();
