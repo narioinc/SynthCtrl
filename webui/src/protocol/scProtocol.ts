@@ -203,7 +203,10 @@ export class SynthCtrlTransport {
     for (let k = 0; k < left; k++) {
       out[o++] = sysex[body + k];
     }
-    this.send(SC_MSG.LIVE_MIDI, out);
+    // Split into <= 960-byte frames (multiple of 4) so large SysEx replies stay within SC_PROTO_MAX_PAYLOAD
+    for (let off = 0; off < out.length; off += 960) {
+      this.send(SC_MSG.LIVE_MIDI, out.subarray(off, Math.min(out.length, off + 960)));
+    }
   }
 
   /** Save a file (.fwsc or .bin backup) to /sdcard/fm1/<filename> on the ESP32-P4 MicroSD card. */

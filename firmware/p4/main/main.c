@@ -92,9 +92,10 @@ void app_main(void) {
 
     ESP_LOGI(TAG, "SynthCtrl P4 online (8 tracks, 8 MIDI preset slots, 480 PPQN)");
 
-    /* Stream SysEx RX (high rate during FM-1 flashing) & playhead snapshots (~30 Hz) to ESP32-C6 */
+    /* Stream SysEx RX (1 kHz low-latency drain during FM-1 flashing) & playhead snapshots (~33 Hz) */
     uint8_t sysex_batch[SC_PROTO_MAX_PAYLOAD];
     uint32_t loop_cnt = 0;
+    uint32_t sysex_quiet_ticks = 1000u;
     for (;;) {
         if (sc_link_p4_is_ready()) {
             /* Drain any incoming USB-MIDI SysEx packets from connected synth (e.g., FM-1 replies) */
@@ -108,14 +109,19 @@ void app_main(void) {
             }
             if (off > 0u) {
                 sc_link_p4_send(SC_MSG_SYSEX_RX, sysex_batch, off);
+                sysex_quiet_ticks = 0u;
+            } else if (sysex_quiet_ticks < 1000u) {
+                sysex_quiet_ticks++;
             }
-            if ((loop_cnt % 6u) == 0u) {
+            /* Normal ~33 Hz playhead; throttle to ~5 Hz during active SysEx flashing to keep SDIO/WS clear */
+            uint32_t ph_div = (sysex_quiet_ticks < 200u) ? 200u : 30u;
+            if ((loop_cnt % ph_div) == 0u) {
                 sc_playhead_status_t st = sc_seq_get_status(sc_usb_midi_host_is_connected());
                 st.sd_present = sc_sd_is_mounted() ? 1u : 0u;
                 sc_link_p4_send(SC_MSG_PLAYHEAD_TICK, &st, (uint16_t)sizeof(st));
             }
         }
-        if ((loop_cnt % 1000u) == 0u) {
+        if ((loop_cnt % 5000u) == 0u) {
             sc_playhead_status_t st = sc_seq_get_status(sc_usb_midi_host_is_connected());
             ESP_LOGI(TAG, "Status: sdio=%s wifi=%s usb_midi=%s sd=%s play=%u tick=%lu c6_rx=%lu",
                      sc_link_p4_is_ready() ? "UP" : "DOWN",
@@ -127,6 +133,6 @@ void app_main(void) {
                      (unsigned long)s_c6_rx_frames);
         }
         loop_cnt++;
-        vTaskDelay(pdMS_TO_TICKS(5));
+        vTaskDelay(1);
     }
 }

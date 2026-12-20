@@ -140,9 +140,9 @@ static void sdio_host_task(void *arg) {
             }
         } else if (err == ESP_ERR_NOT_FOUND || err == ESP_ERR_NOT_FINISHED) {
             /* Normal idle: C6 slave answered cleanly with 0 queued packets.
-             * Yield CPU 0 so IDLE0 and USB Host MIDI run cleanly (500 Hz poll). */
+             * Yield CPU 0 for 1 tick (1 ms) so IDLE0 and USB Host MIDI run cleanly (1 kHz poll). */
             consecutive_errs = 0;
-            vTaskDelay(pdMS_TO_TICKS(2));
+            vTaskDelay(1);
         } else {
             /* ESP_ERR_TIMEOUT / CRC / I/O error: C6 likely rebooted (e.g. after Wi-Fi OTA) */
             consecutive_errs++;
