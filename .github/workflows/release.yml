@@ -2,19 +2,81 @@ name: Release Dual-MCU Firmware
 
 on:
   push:
-    tags:
-      - 'v*'
+    branches: [ main ]
+    paths-ignore:
+      - 'docs/**'
+      - 'enclosure/**'
+      - 'README.md'
+      - 'LICENSE'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+concurrency:
+  group: release-firmware
+  cancel-in-progress: false
+
 jobs:
+  version-bump:
+    if: "!contains(github.event.head_commit.message, '[skip ci]')"
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.bump.outputs.version }}
+      tag: ${{ steps.bump.outputs.tag }}
+      sha: ${{ steps.bump.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Increment patch version in sc_version.h & package.json
+        id: bump
+        run: |
+          H="firmware/common/include/sc_version.h"
+          MAJ=$(grep -E '^#define SC_FW_VERSION_MAJOR' "$H" | awk '{print $3}')
+          MIN=$(grep -E '^#define SC_FW_VERSION_MINOR' "$H" | awk '{print $3}')
+          PAT=$(grep -E '^#define SC_FW_VERSION_PATCH' "$H" | awk '{print $3}')
+          NEXT_PAT=$((PAT + 1))
+          VER="${MAJ}.${MIN}.${NEXT_PAT}"
+          TAG="v${VER}"
+          echo "Bumping firmware version: ${MAJ}.${MIN}.${PAT} -> ${VER}"
+
+          cat > "$H" <<EOF
+          #pragma once
+
+          #define SC_FW_VERSION_MAJOR ${MAJ}
+          #define SC_FW_VERSION_MINOR ${MIN}
+          #define SC_FW_VERSION_PATCH ${NEXT_PAT}
+          #define SC_FW_VERSION_STR   "${VER}"
+
+          #define SC_PROTOCOL_VERSION 1
+          #define SC_REPO_SLUG        "narioinc/SynthCtrl"
+          EOF
+
+          sed -i "s/\"version\": \"[^\"]*\"/\"version\": \"${VER}\"/" webui/package.json
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add "$H" webui/package.json
+          git commit -m "chore(release): bump firmware version to ${TAG} [skip ci]"
+          git tag -a "${TAG}" -m "SynthCtrl ${TAG}"
+          git push origin main "${TAG}"
+
+          SHA=$(git rev-parse HEAD)
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "sha=${SHA}" >> "$GITHUB_OUTPUT"
+
   build-p4:
+    needs: [ version-bump ]
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:v6.1.1
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version-bump.outputs.sha }}
       - name: Build ESP32-P4 release binary
         shell: bash
         run: |
@@ -30,12 +92,15 @@ jobs:
           path: release-artifacts/synthctrl-p4-app.bin
 
   build-webui:
+    needs: [ version-bump ]
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: webui
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version-bump.outputs.sha }}
       - uses: actions/setup-node@v4
         with:
           node-version: 20
@@ -47,12 +112,14 @@ jobs:
           path: firmware/c6/main/webui_bundle.h
 
   build-c6:
-    needs: [ build-webui ]
+    needs: [ version-bump, build-webui ]
     runs-on: ubuntu-latest
     container:
       image: espressif/idf:v6.1.1
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version-bump.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           name: webui-header
@@ -72,24 +139,27 @@ jobs:
           path: release-artifacts/synthctrl-c6-app.bin
 
   publish:
-    needs: [ build-p4, build-c6 ]
+    needs: [ version-bump, build-p4, build-c6 ]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.version-bump.outputs.sha }}
       - uses: actions/download-artifact@v4
         with:
           path: release-artifacts
           merge-multiple: true
       - name: Generate OTA manifest.json with SHA-256 checksums
         run: |
-          TAG="${GITHUB_REF_NAME}"
+          VER="${{ needs.version-bump.outputs.version }}"
+          TAG="${{ needs.version-bump.outputs.tag }}"
           P4_SHA=$(sha256sum release-artifacts/synthctrl-p4-app.bin | awk '{print $1}')
           C6_SHA=$(sha256sum release-artifacts/synthctrl-c6-app.bin | awk '{print $1}')
           P4_SIZE=$(stat -c%s release-artifacts/synthctrl-p4-app.bin)
           C6_SIZE=$(stat -c%s release-artifacts/synthctrl-c6-app.bin)
           cat > release-artifacts/manifest.json <<EOF
           {
-            "version": "${TAG#v}",
+            "version": "${VER}",
             "tag": "${TAG}",
             "protocolVersion": 1,
             "p4": {
@@ -107,6 +177,8 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.version-bump.outputs.tag }}
+          name: SynthCtrl ${{ needs.version-bump.outputs.tag }}
           generate_release_notes: true
           files: |
             release-artifacts/synthctrl-p4-app.bin
