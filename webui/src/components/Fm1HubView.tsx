@@ -213,6 +213,13 @@ export function Fm1HubView({
     }
   };
 
+  const sdFileSet = useMemo(() => new Set(sdFiles), [sdFiles]);
+
+  const getFwSdFilename = (fw: HubFirmware): string => {
+    const raw = fw.pkg?.split('/').pop() || `${fw.id}-${fw.version || 'latest'}.fwsc`;
+    return raw.replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 90);
+  };
+
   const flashFromSd = async (filename: string) => {
     if (!sdPresent || !transport || !wsConnected || busy) return;
     await runFlash(filename, filename, new Uint8Array(0), undefined, true);
@@ -224,6 +231,15 @@ export function Fm1HubView({
       return;
     }
     if (!fw.pkg) return;
+    const filename = getFwSdFilename(fw);
+    const label = `${fw.name} ${fw.version ?? ''}`.trim();
+
+    /* If this exact firmware+version .fwsc is already cached on P4 MicroSD, skip download & Wi-Fi upload! */
+    if (sdFileSet.has(filename)) {
+      await runFlash(label, filename, new Uint8Array(0), undefined, true);
+      return;
+    }
+
     setErrorMsg(null);
     setFlashPhase(`Downloading ${fw.name} v${fw.version ?? ''}...`);
     setFlashPct(0);
@@ -232,8 +248,7 @@ export function Fm1HubView({
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
-      const basename = fw.pkg.split('/').pop() || `${fw.id}.fwsc`;
-      await runFlash(`${fw.name} ${fw.version ?? ''}`.trim(), basename, bytes, fw.sha256);
+      await runFlash(label, filename, bytes, fw.sha256, false);
     } catch (e) {
       setFlashPhase(null);
       setErrorMsg(`Download failed: ${(e as Error).message}`);
@@ -426,9 +441,12 @@ export function Fm1HubView({
           {filtered.slice(0, limit).map((fw) => {
             const repoUrl = fw.source || (fw.repo ? `https://github.com/${fw.repo}` : null);
             const sizeKb = fw.size ? `${Math.round(fw.size / 1024)} KB` : '';
-            const cardUrl = fw.card
+            const sdFilename = getFwSdFilename(fw);
+            const isCachedOnSd = sdPresent && sdFileSet.has(sdFilename);
+            const primaryImgUrl = fw.card
               ? (fw.card.startsWith('http') ? fw.card : `${HUB_BASE}/${fw.card.replace(/^\/+/, '')}`)
-              : null;
+              : `${HUB_BASE}/img/${encodeURIComponent(fw.id)}.png`;
+            const secondaryImgUrl = `${HUB_BASE}/img/w160/${encodeURIComponent(fw.id)}.webp`;
             return (
               <div
                 key={fw.id}
@@ -441,52 +459,31 @@ export function Fm1HubView({
                 }}
               >
                 <div>
-                  {cardUrl ? (
-                    <div style="margin:-12px -12px 10px;border-radius:6px 6px 0 0;overflow:hidden;background:#070c17;border-bottom:1px solid var(--border)">
-                      <img
-                        src={cardUrl}
-                        alt={`${fw.name} preview`}
-                        loading="lazy"
-                        decoding="async"
-                        style="width:100%;height:140px;object-fit:cover;display:block"
-                        onError={(e) => {
-                          const img = e.currentTarget as HTMLImageElement;
-                          img.style.display = 'none';
-                          const fb = img.nextElementSibling as HTMLElement | null;
-                          if (fb) fb.style.display = 'flex';
-                        }}
-                      />
-                      <div
-                        style={{
-                          display: 'none',
-                          width: '100%',
-                          height: '140px',
-                          background: `linear-gradient(135deg, ${fw.color || '#1e293b'}38 0%, #070c17 100%)`,
-                          flexDirection: 'column',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '6px',
-                          padding: '12px',
-                          textAlign: 'center',
-                        }}
-                      >
-                        <span style={{ fontSize: '18px', fontWeight: 800, letterSpacing: '0.04em', color: fw.color || 'var(--cyan)' }}>
-                          {fw.name}
-                        </span>
-                        <span style="font-size:10px;color:var(--muted);text-transform:uppercase;letter-spacing:0.1em">
-                          M-VAVE FM-1 · {fw.kind || 'firmware'}
-                        </span>
-                      </div>
-                    </div>
-                  ) : (
+                  <div style="margin:-12px -12px 10px;border-radius:6px 6px 0 0;overflow:hidden;background:#070c17;border-bottom:1px solid var(--border)">
+                    <img
+                      src={primaryImgUrl}
+                      alt={`${fw.name} preview`}
+                      loading="lazy"
+                      decoding="async"
+                      style="width:100%;height:140px;object-fit:cover;display:block"
+                      onError={(e) => {
+                        const img = e.currentTarget as HTMLImageElement;
+                        if (img.dataset.fb !== '1') {
+                          img.dataset.fb = '1';
+                          img.src = secondaryImgUrl;
+                          return;
+                        }
+                        img.style.display = 'none';
+                        const fb = img.nextElementSibling as HTMLElement | null;
+                        if (fb) fb.style.display = 'flex';
+                      }}
+                    />
                     <div
                       style={{
-                        margin: '-12px -12px 10px',
-                        borderRadius: '6px 6px 0 0',
+                        display: 'none',
+                        width: '100%',
                         height: '140px',
                         background: `linear-gradient(135deg, ${fw.color || '#0ea5e9'}33 0%, #091224 65%, #070c17 100%)`,
-                        borderBottom: '1px solid var(--border)',
-                        display: 'flex',
                         flexDirection: 'column',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -502,14 +499,21 @@ export function Fm1HubView({
                         M-VAVE FM-1 · {fw.kind || 'firmware'}
                       </span>
                     </div>
-                  )}
+                  </div>
                   <div class="track-row" style="margin-bottom:4px">
                     <span style="font-size:14px;font-weight:800;color:var(--text)">{fw.name}</span>
-                    {fw.kind && (
-                      <span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#162840;color:var(--cyan)">
-                        {fw.kind}
-                      </span>
-                    )}
+                    <div style="display:flex;gap:4px;align-items:center">
+                      {isCachedOnSd && (
+                        <span style="font-size:9px;padding:2px 5px;border-radius:4px;background:#064e3b;color:#34d399;font-weight:700">
+                          ON SD
+                        </span>
+                      )}
+                      {fw.kind && (
+                        <span style="font-size:10px;padding:2px 6px;border-radius:4px;background:#162840;color:var(--cyan)">
+                          {fw.kind}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div style="font-size:11px;color:var(--muted);margin-bottom:6px">
                     by{' '}
@@ -529,13 +533,19 @@ export function Fm1HubView({
                 </div>
                 <div style="display:flex;align-items:center;gap:6px">
                   <button
-                    class="btn active"
+                    class={`btn ${isCachedOnSd ? 'play-on' : 'active'}`}
                     style={{ flex: 1, opacity: sdPresent ? 1 : 0.45 }}
                     disabled={!sdPresent || busy}
-                    title={sdPresent ? 'Download to SD card and flash to FM-1' : 'Insert a MicroSD card to download and flash'}
+                    title={
+                      !sdPresent
+                        ? 'Insert a MicroSD card to download and flash'
+                        : isCachedOnSd
+                        ? `Already on MicroSD (/sdcard/fm1/${sdFilename}) — flash directly on ESP32-P4`
+                        : 'Download to SD card and flash natively on ESP32-P4'
+                    }
                     onClick={() => flashFromHub(fw)}
                   >
-                    {sdPresent ? 'Download & Flash' : 'SD Card Required'}
+                    {!sdPresent ? 'SD Card Required' : isCachedOnSd ? '⚡ Flash from SD (Cached)' : 'Download & Flash'}
                   </button>
                   {fw.installs !== undefined && (
                     <span style="font-size:10px;color:var(--muted);font-family:ui-monospace,monospace">
